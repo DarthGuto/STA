@@ -1,0 +1,240 @@
+{
+  "regraAprovacao": {
+    "metaMinimaUtil": 12,
+    "totalPrints": 21,
+    "criterioDeUtil": "Nome correto e Categoria correta sem inventar informação falsa; Endereco, ValorEstimado, Moeda e Notas podem vir nulos se não estiverem claros no print."
+  },
+  "itens": [
+    {
+      "arquivo": "IMG_3577.png",
+      "esperado": {
+        "nome": "Odori Takoyaki",
+        "categoria": "Comida",
+        "endereco": "1-7-24 Dotonbori, Chuo-ku, Osaka, japan",
+        "valorEstimado": 800,
+        "moeda": "JPY",
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3578.PNG",
+      "esperado": {
+        "nome": "Jyanpara",
+        "categoria": "Compras",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3579.PNG",
+      "esperado": {
+        "nome": "wangandrive.official",
+        "categoria": "Experiencia",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3580.PNG",
+      "esperado": {
+        "nome": "kabe uranai",
+        "categoria": "Experiencia",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3581.PNG",
+      "esperado": {
+        "nome": "Mod Tokyo",
+        "categoria": "Experiencia",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3582.PNG",
+      "esperado": {
+        "nome": "Namba Experience",
+        "categoria": "Experiencia",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3583.PNG",
+      "esperado": {
+        "nome": "Loja da Kodak em Tokyo",
+        "categoria": "Compras",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3584.PNG",
+      "esperado": {
+        "nome": "Flipper's",
+        "categoria": "Comida",
+        "endereco": "Shibuya",
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3585.PNG",
+      "esperado": {
+        "nome": "EDW Yellow",
+        "categoria": "Comida",
+        "endereco": "Shibuya",
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3586.PNG",
+      "esperado": {
+        "nome": "",
+        "categoria": "Comida",
+        "endereco": "Shibuya",
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3587.PNG",
+      "esperado": {
+        "nome": "Cha Cafe Do",
+        "categoria": "Comida",
+        "endereco": "Shibuya",
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3588.PNG",
+      "esperado": {
+        "nome": "Menchirashi",
+        "categoria": "Comida",
+        "endereco": "Shibuya",
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3589.PNG",
+      "esperado": {
+        "nome": "Hakata Furyu",
+        "categoria": "Comida",
+        "endereco": "Shibuya",
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3590.PNG",
+      "esperado": {
+        "nome": "Kappabashi Kitchenware Town",
+        "categoria": "Compras",
+        "endereco": "Senso-ji",
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3591.PNG",
+      "esperado": {
+        "nome": "HARD OFF Camera Kan (Kichijoji)",
+        "categoria": "Compras",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3592.PNG",
+      "esperado": {
+        "nome": "ABC-MART",
+        "categoria": "Compras",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3595.PNG",
+      "esperado": {
+        "nome": "Meiji Shrine",
+        "categoria": "PontoDeInteresse",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3596.PNG",
+      "esperado": {
+        "nome": "Fujisan Glass",
+        "categoria": "Compras",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3598.PNG",
+      "esperado": {
+        "nome": "super-garlic pasta",
+        "categoria": "Comida",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3599.PNG",
+      "esperado": {
+        "nome": "garlic bar nyonnyogo",
+        "categoria": "Comida",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    },
+    {
+      "arquivo": "IMG_3600.PNG",
+      "esperado": {
+        "nome": "",
+        "categoria": "PontoDeInteresse",
+        "endereco": null,
+        "valorEstimado": null,
+        "moeda": null,
+        "notas": null
+      }
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+@STA.Api_HostAddress = http://localhost:5265
+
+GET {{STA.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

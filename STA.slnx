@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/corte-vertical/" />
+  <Folder Name="/corte-vertical/Runner/">
+    <Project Path="corte-vertical/Runner/CorteVertical.Runner.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/STA.Api/STA.Api.csproj" />
+    <Project Path="src/STA.Application/STA.Application.csproj" />
+    <Project Path="src/STA.Domain/STA.Domain.csproj" />
+    <Project Path="src/STA.Infrastructure/STA.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/STA.Application.Tests/STA.Application.Tests.csproj" />
+    <Project Path="tests/STA.Domain.Tests/STA.Domain.Tests.csproj" />
+  </Folder>
+</Solution>
