@@ -107,7 +107,7 @@
     {
       "arquivo": "IMG_3586.PNG",
       "esperado": {
-        "nome": "",
+        "nome": "they're known for thick fluffy",
         "categoria": "Comida",
         "endereco": "Shibuya",
         "valorEstimado": null,
@@ -227,14 +227,56 @@
     },
     {
       "arquivo": "IMG_3600.PNG",
-      "esperado": {
-        "nome": "",
-        "categoria": "PontoDeInteresse",
-        "endereco": null,
-        "valorEstimado": null,
-        "moeda": null,
-        "notas": null
-      }
+      "esperados": [
+        {
+          "nome": "Maguroya Kurogin",
+          "categoria": "Comida",
+          "endereco": "Osaka, Japão",
+          "valorEstimado": null,
+          "moeda": null,
+          "notas": "mais caro, mas vale a pena; ir cedo para evitar filas"
+        },
+        {
+          "nome": "Kuromonmaru",
+          "categoria": "Comida",
+          "endereco": "Osaka, Japão",
+          "valorEstimado": null,
+          "moeda": null,
+          "notas": "sorvete cremoso servido em melão"
+        },
+        {
+          "nome": "Matcha 587",
+          "categoria": "Comida",
+          "endereco": "Osaka, Japão",
+          "valorEstimado": null,
+          "moeda": null,
+          "notas": "matcha"
+        },
+        {
+          "nome": "Grenier Patisserie",
+          "categoria": "Comida",
+          "endereco": "Osaka, Japão",
+          "valorEstimado": null,
+          "moeda": null,
+          "notas": "massa folhada crocante com creme"
+        },
+        {
+          "nome": "Tokito",
+          "categoria": "Comida",
+          "endereco": "Osaka, Japão",
+          "valorEstimado": null,
+          "moeda": null,
+          "notas": "recomenda adicionar ovo e jalapeños; sem reservas, vale a espera"
+        },
+        {
+          "nome": "Kitan Hibiki",
+          "categoria": "Comida",
+          "endereco": "Osaka, Japão",
+          "valorEstimado": null,
+          "moeda": null,
+          "notas": "wagyu burger; recomenda reservar antes da viagem"
+        }
+      ]
     }
   ]
 }

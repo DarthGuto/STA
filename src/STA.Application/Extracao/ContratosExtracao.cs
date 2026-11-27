@@ -19,10 +19,14 @@ public enum StatusItem
 public record ItemExtraido(
     string Nome,
     Categoria Categoria,
-    string? Endereco,
-    decimal? ValorEstimado,
-    string? Moeda,
-    string? Notas);
+    string? Endereco = null,
+    decimal? ValorEstimado = null,
+    string? Moeda = null,
+    string? Notas = null,
+    string? Descricao = null,
+    Categoria? CategoriaAlternativa = null,
+    bool RequerRevisao = false,
+    string? MotivoRevisao = null);
 
 public readonly record struct Result<T>(bool IsSuccess, T? Value, string? Error)
 {
