@@ -14,6 +14,27 @@ public enum StatusJobExtracao
     Falha = 4
 }
 
+public enum TipoAgendamentoItem
+{
+    Livre = 1,
+    JanelaValidade = 2,
+    DataFixa = 3
+}
+
+public sealed class Usuario
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string Email { get; set; }
+    public string? Nome { get; set; }
+    public string? SenhaHash { get; set; }
+    public string? GoogleSubjectId { get; set; }
+    public string? AvatarUrl { get; set; }
+    public DateTimeOffset CriadoEm { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? UltimoLoginEm { get; set; }
+
+    public ICollection<Roteiro> Roteiros { get; set; } = [];
+}
+
 public sealed class Roteiro
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -22,6 +43,9 @@ public sealed class Roteiro
     public string? Descricao { get; set; }
     public DateTimeOffset CriadoEm { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset AtualizadoEm { get; set; } = DateTimeOffset.UtcNow;
+
+    public Guid? UsuarioId { get; set; }
+    public Usuario? Usuario { get; set; }
 
     public ICollection<ItemRoteiro> Itens { get; set; } = [];
     public ICollection<JobExtracao> JobsExtracao { get; set; } = [];
@@ -43,9 +67,16 @@ public sealed class ItemRoteiro
     public string? Notas { get; set; }
     public string? Descricao { get; set; }
 
-    // Organização cronológica no roteiro
+    // Decisão no roteiro (true = Roteiro Final, false = Em Plano / Possibilidades)
+    public bool Confirmado { get; set; } = true;
+
+    // Organização cronológica e regras de data (Self Arrange)
     public int? Dia { get; set; }
     public int? Ordem { get; set; }
+    public TipoAgendamentoItem TipoAgendamento { get; set; } = TipoAgendamentoItem.Livre;
+    public DateOnly? DataFixa { get; set; }
+    public DateOnly? ValidoDe { get; set; }
+    public DateOnly? ValidoAte { get; set; }
 
     // Enriquecimento geográfico
     public double? Latitude { get; set; }

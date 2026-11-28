@@ -44,8 +44,14 @@ namespace STA.Infrastructure.Migrations
                         .HasMaxLength(80)
                         .HasColumnType("character varying(80)");
 
+                    b.Property<bool>("Confirmado")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTimeOffset>("CriadoEm")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly?>("DataFixa")
+                        .HasColumnType("date");
 
                     b.Property<string>("Descricao")
                         .HasMaxLength(1000)
@@ -118,8 +124,19 @@ namespace STA.Infrastructure.Migrations
                     b.Property<Guid>("RoteiroId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("TipoAgendamento")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<string>("UrlMapa")
                         .HasColumnType("text");
+
+                    b.Property<DateOnly?>("ValidoAte")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("ValidoDe")
+                        .HasColumnType("date");
 
                     b.Property<decimal?>("ValorEstimado")
                         .HasPrecision(12, 2)
@@ -132,6 +149,8 @@ namespace STA.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("JobExtracaoId");
+
+                    b.HasIndex("RoteiroId", "Confirmado");
 
                     b.HasIndex("RoteiroId", "Nome");
 
@@ -244,11 +263,59 @@ namespace STA.Infrastructure.Migrations
                         .HasMaxLength(160)
                         .HasColumnType("character varying(160)");
 
+                    b.Property<Guid?>("UsuarioId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CriadoEm");
 
+                    b.HasIndex("UsuarioId");
+
                     b.ToTable("roteiros", (string)null);
+                });
+
+            modelBuilder.Entity("STA.Domain.Entities.Usuario", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AvatarUrl")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<DateTimeOffset>("CriadoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("GoogleSubjectId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("Nome")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("SenhaHash")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset?>("UltimoLoginEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Email")
+                        .IsUnique();
+
+                    b.HasIndex("GoogleSubjectId");
+
+                    b.ToTable("usuarios", (string)null);
                 });
 
             modelBuilder.Entity("STA.Domain.Entities.ItemRoteiro", b =>
@@ -280,6 +347,16 @@ namespace STA.Infrastructure.Migrations
                     b.Navigation("Roteiro");
                 });
 
+            modelBuilder.Entity("STA.Domain.Entities.Roteiro", b =>
+                {
+                    b.HasOne("STA.Domain.Entities.Usuario", "Usuario")
+                        .WithMany("Roteiros")
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Usuario");
+                });
+
             modelBuilder.Entity("STA.Domain.Entities.JobExtracao", b =>
                 {
                     b.Navigation("ItensGerados");
@@ -290,6 +367,11 @@ namespace STA.Infrastructure.Migrations
                     b.Navigation("Itens");
 
                     b.Navigation("JobsExtracao");
+                });
+
+            modelBuilder.Entity("STA.Domain.Entities.Usuario", b =>
+                {
+                    b.Navigation("Roteiros");
                 });
 #pragma warning restore 612, 618
         }

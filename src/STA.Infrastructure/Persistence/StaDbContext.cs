@@ -5,6 +5,7 @@ namespace STA.Infrastructure.Persistence;
 
 public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbContext(options)
 {
+    public DbSet<Usuario> Usuarios => Set<Usuario>();
     public DbSet<Roteiro> Roteiros => Set<Roteiro>();
     public DbSet<ItemRoteiro> ItensRoteiro => Set<ItemRoteiro>();
     public DbSet<JobExtracao> JobsExtracao => Set<JobExtracao>();
@@ -12,6 +13,21 @@ public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbCon
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<Usuario>(entity =>
+        {
+            entity.ToTable("usuarios");
+            entity.HasKey(u => u.Id);
+
+            entity.Property(u => u.Email).HasMaxLength(256).IsRequired();
+            entity.HasIndex(u => u.Email).IsUnique();
+
+            entity.Property(u => u.Nome).HasMaxLength(160);
+            entity.Property(u => u.SenhaHash).HasMaxLength(500);
+            entity.Property(u => u.GoogleSubjectId).HasMaxLength(256);
+            entity.HasIndex(u => u.GoogleSubjectId);
+            entity.Property(u => u.AvatarUrl).HasMaxLength(512);
+        });
 
         modelBuilder.Entity<Roteiro>(entity =>
         {
@@ -22,7 +38,13 @@ public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbCon
             entity.Property(x => x.Destino).HasMaxLength(160);
             entity.Property(x => x.Descricao).HasMaxLength(1000);
 
+            entity.HasOne(r => r.Usuario)
+                .WithMany(u => u.Roteiros)
+                .HasForeignKey(r => r.UsuarioId)
+                .OnDelete(DeleteBehavior.SetNull);
+
             entity.HasIndex(x => x.CriadoEm);
+            entity.HasIndex(x => x.UsuarioId);
         });
 
         modelBuilder.Entity<ItemRoteiro>(entity =>
@@ -60,6 +82,12 @@ public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbCon
 
             entity.HasIndex(x => new { x.RoteiroId, x.RequerRevisao });
             entity.HasIndex(x => new { x.RoteiroId, x.Nome });
+            entity.Property(x => x.TipoAgendamento)
+                .HasConversion<string>()
+                .HasMaxLength(20);
+
+            entity.HasIndex(x => new { x.RoteiroId, x.Confirmado });
+
         });
 
         modelBuilder.Entity<JobExtracao>(entity =>

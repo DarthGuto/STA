@@ -8,6 +8,7 @@ using STA.Application.Extracao;
 using STA.Infrastructure.Extracao;
 using STA.Infrastructure.Persistence;
 
+
 var builder = WebApplication.CreateBuilder(args);
 
 var jwtSection = builder.Configuration.GetSection("Jwt");
@@ -32,6 +33,7 @@ builder.Services
     });
 
 builder.Services.AddAuthorization();
+builder.Services.AddHttpClient();
 
 var origensCors = builder.Configuration.GetSection("Cors:OrigensPermitidas").Get<string[]>();
 builder.Services.AddCors(options =>
@@ -203,7 +205,7 @@ if (app.Environment.IsDevelopment())
 app.UseCors("FrontendCors");
 app.UseAuthentication();
 app.UseAuthorization();
-
+app.MapSelfArrangeEndpoints();
 app.MapAuthEndpoints();
 app.MapExtracaoEndpoints();
 app.MapRoteirosEndpoints();
