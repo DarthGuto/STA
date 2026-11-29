@@ -1,0 +1,1611 @@
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:frontend/main.dart';
+import 'package:frontend/state/app_state.dart';
+
+class ConfiguracoesScreen extends StatefulWidget {
+  const ConfiguracoesScreen({super.key});
+
+  @override
+  State<ConfiguracoesScreen> createState() => _ConfiguracoesScreenState();
+}
+
+class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
+  Future<void> _abrirApagarRoteiros() async {
+    HapticFeedback.selectionClick();
+    final removidos = await Navigator.of(context).push<int>(
+      MaterialPageRoute<int>(
+        builder: (_) => const _ApagarRoteirosScreen(),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {});
+    if (removidos != null && removidos > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            removidos == 1
+                ? '1 roteiro removido. Os itens individuais continuam salvos.'
+                : '$removidos roteiros removidos. Os itens individuais continuam salvos.',
+          ),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.activeWaveDark,
+        ),
+      );
+    }
+  }
+
+  Future<void> _abrirApagarItens() async {
+    HapticFeedback.selectionClick();
+    final removidos = await Navigator.of(context).push<int>(
+      MaterialPageRoute<int>(
+        builder: (_) => const _ApagarItensScreen(),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {});
+    if (removidos != null && removidos > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            removidos == 1
+                ? '1 item removido permanentemente.'
+                : '$removidos itens removidos permanentemente.',
+          ),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.activeWaveDark,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.backgroundCreme,
+      body: SafeArea(
+        child: AnimatedBuilder(
+          animation: StaAppState.instance,
+          builder: (context, _) {
+            final modoAtual = StaAppState.instance.modoInclusaoPadrao;
+            final perfilResolucao = StaAppState.instance.perfilResolucaoCamera;
+            final politicaRede = StaAppState.instance.politicaRedeEnvio;
+            final moedaAtual = StaAppState.instance.moedaPreferida;
+            final modoDaltonico = StaAppState.instance.modoDaltonico;
+            final qtdSugestoes = StaAppState.instance.sugestoesGlobais.length;
+            final qtdStandBy = StaAppState.instance.standByCapturas.length;
+            final qtdRoteiros = StaAppState.instance.roteiros.length;
+            final qtdItensTotal = StaAppState.instance.roteiros.fold<int>(
+              0,
+              (acc, r) => acc + r.itens.length,
+            );
+
+            final primary = AppColors.activePrimary;
+            final actionColor = AppColors.activeAction;
+            final highlightColor = AppColors.activeHighlight;
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                  child: Row(
+                    children: [
+                      _ConfigPulseButton(
+                        hoverZoom: 0.10,
+                        pulse: 0.12,
+                        onTap: () => Navigator.of(context).pop(),
+                        child: Container(
+                          width: 46,
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: AppColors.cardSurface,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: AppColors.borderSubtle),
+                          ),
+                          child: Icon(
+                            Icons.arrow_back_rounded,
+                            color: primary,
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      const Expanded(
+                        child: Text(
+                          'Configurações & Perfil',
+                          style: TextStyle(
+                            color: AppColors.textDark,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                    children: [
+                      Text(
+                        'BOTÃO "INCLUIR ITEM"',
+                        style: TextStyle(
+                          color: primary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Escolha o que abre por padrão ao tocar no botão principal. Em qualquer tela ainda existe atalho rápido para alternar.',
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.72),
+                          fontSize: 13.5,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      ...ModoInclusaoPadrao.values.map((modo) {
+                        final selecionado = modo == modoAtual;
+                        final icone = modo == ModoInclusaoPadrao.camera
+                            ? Icons.camera_alt_outlined
+                            : Icons.edit_note_rounded;
+
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _ConfigPulseButton(
+                            hoverZoom: 0.02,
+                            pulse: 0.03,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              StaAppState.instance.definirModoInclusaoPadrao(
+                                modo,
+                              );
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: AppColors.cardSurface,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: selecionado
+                                      ? primary
+                                      : AppColors.borderSubtle,
+                                  width: selecionado ? 2.0 : 1.0,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 44,
+                                    height: 44,
+                                    decoration: BoxDecoration(
+                                      color: selecionado
+                                          ? primary.withValues(alpha: 0.14)
+                                          : AppColors.backgroundCreme,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Icon(
+                                      icone,
+                                      color: primary,
+                                      size: 22,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          modo.label,
+                                          style: const TextStyle(
+                                            color: AppColors.textDark,
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          modo.descricao,
+                                          style: TextStyle(
+                                            color: AppColors.textDark
+                                                .withValues(alpha: 0.70),
+                                            fontSize: 13,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+
+                      const SizedBox(height: 12),
+                      Text(
+                        'RESOLUÇÃO DA CÂMERA',
+                        style: TextStyle(
+                          color: primary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'O padrão em ~12 MP equilibra leitura rápida com menor consumo de dados. Alta resolução aumenta o tempo de processamento e o uso de franquia.',
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.72),
+                          fontSize: 13.5,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      ...PerfilResolucaoCamera.values.map((perfil) {
+                        final selecionado = perfil == perfilResolucao;
+                        final isAlta =
+                            perfil == PerfilResolucaoCamera.altaResolucao;
+
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _ConfigPulseButton(
+                            hoverZoom: 0.02,
+                            pulse: 0.03,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              StaAppState.instance
+                                  .definirPerfilResolucaoCamera(perfil);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: AppColors.cardSurface,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: selecionado
+                                      ? primary
+                                      : AppColors.borderSubtle,
+                                  width: selecionado ? 2.0 : 1.0,
+                                ),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Container(
+                                    width: 44,
+                                    height: 44,
+                                    decoration: BoxDecoration(
+                                      color: selecionado
+                                          ? primary.withValues(alpha: 0.14)
+                                          : AppColors.backgroundCreme,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Icon(
+                                      isAlta
+                                          ? Icons.high_quality_outlined
+                                          : Icons.photo_size_select_large_outlined,
+                                      color: primary,
+                                      size: 22,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          perfil.label,
+                                          style: const TextStyle(
+                                            color: AppColors.textDark,
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          perfil.descricao,
+                                          style: TextStyle(
+                                            color: AppColors.textDark
+                                                .withValues(alpha: 0.72),
+                                            fontSize: 13,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                        if (isAlta) ...[
+                                          const SizedBox(height: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 6,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: highlightColor
+                                                  .withValues(alpha: 0.25),
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  Icons.warning_amber_rounded,
+                                                  size: 16,
+                                                  color: AppColors.textDark,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                const Expanded(
+                                                  child: Text(
+                                                    'Aviso: arquivos maiores podem demorar mais para processar e consumir mais dados móveis/roaming.',
+                                                    style: TextStyle(
+                                                      color: AppColors.textDark,
+                                                      fontSize: 11.8,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+
+                      const SizedBox(height: 12),
+                      Text(
+                        'ENVIO DE DADOS & REDE',
+                        style: TextStyle(
+                          color: primary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Controle quando envios e análises podem usar dados móveis ou ficar restritos ao Wi-Fi.',
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.72),
+                          fontSize: 13.5,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      ...PoliticaRedeEnvio.values.map((pol) {
+                        final selecionado = pol == politicaRede;
+                        final soWifi = pol == PoliticaRedeEnvio.apenasWifi;
+
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _ConfigPulseButton(
+                            hoverZoom: 0.02,
+                            pulse: 0.03,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              StaAppState.instance
+                                  .definirPoliticaRedeEnvio(pol);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: AppColors.cardSurface,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: selecionado
+                                      ? primary
+                                      : AppColors.borderSubtle,
+                                  width: selecionado ? 2.0 : 1.0,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 44,
+                                    height: 44,
+                                    decoration: BoxDecoration(
+                                      color: selecionado
+                                          ? primary.withValues(alpha: 0.14)
+                                          : AppColors.backgroundCreme,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Icon(
+                                      soWifi
+                                          ? Icons.wifi_rounded
+                                          : Icons.cell_tower_rounded,
+                                      color: primary,
+                                      size: 22,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          pol.label,
+                                          style: const TextStyle(
+                                            color: AppColors.textDark,
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          pol.descricao,
+                                          style: TextStyle(
+                                            color: AppColors.textDark
+                                                .withValues(alpha: 0.70),
+                                            fontSize: 13,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+
+                      const SizedBox(height: 12),
+                      Text(
+                        'MOEDA PREFERIDA',
+                        style: TextStyle(
+                          color: primary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Define a moeda ao incluir novos itens e converte os valores exibidos sem alterar a moeda original do item.',
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.72),
+                          fontSize: 13.5,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: MoedaPreferida.values.map((moeda) {
+                          final selecionada = moeda == moedaAtual;
+                          return _ConfigPulseButton(
+                            hoverZoom: 0.04,
+                            pulse: 0.05,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              StaAppState.instance.definirMoedaPreferida(moeda);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: selecionada
+                                    ? primary
+                                    : AppColors.cardSurface,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: selecionada
+                                      ? primary
+                                      : AppColors.borderSubtle,
+                                ),
+                              ),
+                              child: Text(
+                                moeda.nome,
+                                style: TextStyle(
+                                  color: selecionada
+                                      ? Colors.white
+                                      : AppColors.textDark,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+
+                      const SizedBox(height: 22),
+                      Text(
+                        'ACESSIBILIDADE & CORES',
+                        style: TextStyle(
+                          color: primary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Ativa um esquema de cores de alto contraste adaptado para daltônicos em todo o aplicativo.',
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.72),
+                          fontSize: 13.5,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      _ConfigPulseButton(
+                        hoverZoom: 0.015,
+                        pulse: 0.025,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          StaAppState.instance.alternarModoDaltonico(
+                            !modoDaltonico,
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppColors.cardSurface,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: modoDaltonico
+                                  ? primary
+                                  : AppColors.borderSubtle,
+                              width: modoDaltonico ? 2.0 : 1.0,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: modoDaltonico
+                                      ? primary.withValues(alpha: 0.14)
+                                      : AppColors.backgroundCreme,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Icon(
+                                  Icons.palette_outlined,
+                                  color: primary,
+                                  size: 22,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Esquema para daltônicos',
+                                      style: TextStyle(
+                                        color: AppColors.textDark,
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      modoDaltonico
+                                          ? 'Ativo · Azul cobalto e âmbar de alto contraste'
+                                          : 'Desativado · Paleta padrão',
+                                      style: TextStyle(
+                                        color: AppColors.textDark
+                                            .withValues(alpha: 0.70),
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Switch(
+                                value: modoDaltonico,
+                                activeThumbColor: Colors.white,
+                                activeTrackColor: primary,
+                                onChanged: (valor) {
+                                  HapticFeedback.selectionClick();
+                                  StaAppState.instance
+                                      .alternarModoDaltonico(valor);
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 22),
+                      Text(
+                        'GERENCIAR DADOS',
+                        style: TextStyle(
+                          color: primary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Remova roteiros ou itens específicos com destaque visual e confirmação antes de excluir.',
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.72),
+                          fontSize: 13.5,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      _ConfigPulseButton(
+                        hoverZoom: 0.02,
+                        pulse: 0.03,
+                        onTap: _abrirApagarRoteiros,
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppColors.cardSurface,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: AppColors.borderSubtle),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: actionColor.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Icon(
+                                  Icons.delete_sweep_outlined,
+                                  color: actionColor,
+                                  size: 22,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Apagar roteiros',
+                                      style: TextStyle(
+                                        color: AppColors.textDark,
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '$qtdRoteiros ${qtdRoteiros == 1 ? 'roteiro disponível' : 'roteiros disponíveis'} · Mantém os itens salvos',
+                                      style: TextStyle(
+                                        color: AppColors.textDark
+                                            .withValues(alpha: 0.70),
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: AppColors.textDark.withValues(alpha: 0.45),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 12),
+
+                      _ConfigPulseButton(
+                        hoverZoom: 0.02,
+                        pulse: 0.03,
+                        onTap: _abrirApagarItens,
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppColors.cardSurface,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: AppColors.borderSubtle),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: actionColor.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Icon(
+                                  Icons.playlist_remove_rounded,
+                                  color: actionColor,
+                                  size: 22,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Apagar itens',
+                                      style: TextStyle(
+                                        color: AppColors.textDark,
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '$qtdItensTotal ${qtdItensTotal == 1 ? 'item cadastrado' : 'itens cadastrados'} · Filtrar por região e categoria',
+                                      style: TextStyle(
+                                        color: AppColors.textDark
+                                            .withValues(alpha: 0.70),
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: AppColors.textDark.withValues(alpha: 0.45),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 20),
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: AppColors.cardSurface,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: AppColors.borderSubtle),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.auto_awesome_rounded,
+                                  color: highlightColor,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    qtdSugestoes == 0
+                                        ? 'Nenhuma sugestão digitalizada pendente.'
+                                        : '$qtdSugestoes ${qtdSugestoes == 1 ? 'sugestão disponível' : 'sugestões disponíveis'} para qualquer roteiro.',
+                                    style: const TextStyle(
+                                      color: AppColors.textDark,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (qtdStandBy > 0) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                '$qtdStandBy ${qtdStandBy == 1 ? 'captura em stand-by' : 'capturas em stand-by'} prontas para recuperar.',
+                                style: TextStyle(
+                                  color: AppColors.textDark.withValues(
+                                    alpha: 0.72,
+                                  ),
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _ApagarRoteirosScreen extends StatefulWidget {
+  const _ApagarRoteirosScreen();
+
+  @override
+  State<_ApagarRoteirosScreen> createState() => _ApagarRoteirosScreenState();
+}
+
+class _ApagarRoteirosScreenState extends State<_ApagarRoteirosScreen> {
+  final Set<String> _selecionados = {};
+
+  void _alternarSelecao(String id) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_selecionados.contains(id)) {
+        _selecionados.remove(id);
+      } else {
+        _selecionados.add(id);
+      }
+    });
+  }
+
+  Future<void> _confirmarExclusao() async {
+    if (_selecionados.isEmpty) return;
+    HapticFeedback.mediumImpact();
+
+    final qtd = _selecionados.length;
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.cardSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text(
+          'Apagar roteiros selecionados?',
+          style: TextStyle(
+            color: AppColors.textDark,
+            fontWeight: FontWeight.w700,
+            fontSize: 19,
+          ),
+        ),
+        content: Text(
+          qtd == 1
+              ? 'Esta ação não pode ser desfeita. O roteiro será removido, mas seus itens individuais continuarão salvos.'
+              : 'Esta ação não pode ser desfeita. Os $qtd roteiros selecionados serão removidos, mas seus itens individuais continuarão salvos.',
+          style: TextStyle(
+            color: AppColors.textDark.withValues(alpha: 0.78),
+            fontSize: 14,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(
+              'Cancelar',
+              style: TextStyle(
+                color: AppColors.textDark.withValues(alpha: 0.7),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.activeAction,
+              foregroundColor: AppColors.textDark,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text(
+              'Apagar',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar != true || !mounted) return;
+    StaAppState.instance.removerRoteiros(_selecionados);
+    Navigator.of(context).pop(qtd);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final roteiros = StaAppState.instance.roteiros;
+    final primary = AppColors.activePrimary;
+    final actionColor = AppColors.activeAction;
+    final temSelecao = _selecionados.isNotEmpty;
+
+    return Scaffold(
+      backgroundColor: AppColors.backgroundCreme,
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+              child: Row(
+                children: [
+                  _ConfigPulseButton(
+                    hoverZoom: 0.10,
+                    pulse: 0.12,
+                    onTap: () => Navigator.of(context).pop(0),
+                    child: Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: AppColors.cardSurface,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AppColors.borderSubtle),
+                      ),
+                      child: Icon(
+                        Icons.arrow_back_rounded,
+                        color: primary,
+                        size: 22,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  const Expanded(
+                    child: Text(
+                      'Apagar roteiros',
+                      style: TextStyle(
+                        color: AppColors.textDark,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  ),
+                  _ConfigPulseButton(
+                    hoverZoom: 0.06,
+                    pulse: 0.08,
+                    onTap: temSelecao
+                        ? _confirmarExclusao
+                        : () => Navigator.of(context).pop(0),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color:
+                            temSelecao ? actionColor : AppColors.cardSurface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: temSelecao
+                              ? actionColor
+                              : AppColors.borderSubtle,
+                        ),
+                      ),
+                      child: Text(
+                        'Pronto',
+                        style: TextStyle(
+                          color: temSelecao
+                              ? AppColors.textDark
+                              : AppColors.textDark.withValues(alpha: 0.5),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 2, 20, 12),
+              child: Text(
+                'Toque nos roteiros para destacar os que deseja remover. Os itens individuais continuam salvos.',
+                style: TextStyle(
+                  color: AppColors.textDark.withValues(alpha: 0.72),
+                  fontSize: 13.5,
+                  height: 1.35,
+                ),
+              ),
+            ),
+            Expanded(
+              child: roteiros.isEmpty
+                  ? Center(
+                      child: Text(
+                        'Nenhum roteiro disponível.',
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.6),
+                          fontSize: 15,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                      itemCount: roteiros.length,
+                      itemBuilder: (context, index) {
+                        final roteiro = roteiros[index];
+                        final marcada = _selecionados.contains(roteiro.id);
+
+                        return Padding(
+                          key: ValueKey('rot_${roteiro.id}'),
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _ConfigPulseButton(
+                            hoverZoom: 0.015,
+                            pulse: 0.025,
+                            onTap: () => _alternarSelecao(roteiro.id),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: marcada
+                                    ? actionColor.withValues(alpha: 0.22)
+                                    : AppColors.cardSurface,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: marcada
+                                      ? actionColor
+                                      : AppColors.borderSubtle,
+                                  width: marcada ? 2.4 : 1.0,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 42,
+                                    height: 42,
+                                    decoration: BoxDecoration(
+                                      color: marcada
+                                          ? actionColor.withValues(alpha: 0.35)
+                                          : primary.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(13),
+                                    ),
+                                    child: Icon(
+                                      Icons.map_outlined,
+                                      color: marcada
+                                          ? AppColors.textDark
+                                          : primary,
+                                      size: 21,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          roteiro.titulo,
+                                          style: const TextStyle(
+                                            color: AppColors.textDark,
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${roteiro.dias} ${roteiro.dias == 1 ? 'dia' : 'dias'} · ${roteiro.itens.length} ${roteiro.itens.length == 1 ? 'item' : 'itens'}',
+                                          style: TextStyle(
+                                            color: AppColors.textDark
+                                                .withValues(alpha: 0.72),
+                                            fontSize: 12.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ApagarItensScreen extends StatefulWidget {
+  const _ApagarItensScreen();
+
+  @override
+  State<_ApagarItensScreen> createState() => _ApagarItensScreenState();
+}
+
+class _ApagarItensScreenState extends State<_ApagarItensScreen> {
+  final Set<String> _selecionados = {};
+  String? _regiaoFiltro;
+  CategoriaItem? _categoriaFiltro;
+
+  List<({RoteiroModel roteiro, ItemRoteiro item})> _todosOsItensUnicos() {
+    final vistos = <String>{};
+    final lista = <({RoteiroModel roteiro, ItemRoteiro item})>[];
+    for (final r in StaAppState.instance.roteiros) {
+      for (final it in r.itens) {
+        if (vistos.add(it.id)) {
+          lista.add((roteiro: r, item: it));
+        }
+      }
+    }
+    return lista;
+  }
+
+  List<String> _regioesDisponiveis(
+    List<({RoteiroModel roteiro, ItemRoteiro item})> todos,
+  ) {
+    final setRegioes = <String>{};
+    for (final entry in todos) {
+      final reg = entry.item.bairroOuRegiao.trim();
+      if (reg.isNotEmpty) {
+        setRegioes.add(reg);
+      }
+    }
+    final ordenadas = setRegioes.toList()..sort();
+    return ordenadas;
+  }
+
+  void _alternarItem(String id) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_selecionados.contains(id)) {
+        _selecionados.remove(id);
+      } else {
+        _selecionados.add(id);
+      }
+    });
+  }
+
+  Future<void> _confirmarExclusao() async {
+    if (_selecionados.isEmpty) return;
+    HapticFeedback.mediumImpact();
+
+    final qtd = _selecionados.length;
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.cardSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text(
+          'Apagar itens selecionados?',
+          style: TextStyle(
+            color: AppColors.textDark,
+            fontWeight: FontWeight.w700,
+            fontSize: 19,
+          ),
+        ),
+        content: Text(
+          qtd == 1
+              ? 'Esta ação não pode ser desfeita. O item selecionado será apagado permanentemente.'
+              : 'Esta ação não pode ser desfeita. Os $qtd itens selecionados serão apagados permanentemente.',
+          style: TextStyle(
+            color: AppColors.textDark.withValues(alpha: 0.78),
+            fontSize: 14,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(
+              'Cancelar',
+              style: TextStyle(
+                color: AppColors.textDark.withValues(alpha: 0.7),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.activeAction,
+              foregroundColor: AppColors.textDark,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text(
+              'Apagar',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar != true || !mounted) return;
+    StaAppState.instance.removerItens(_selecionados);
+    Navigator.of(context).pop(qtd);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final todos = _todosOsItensUnicos();
+    final regioes = _regioesDisponiveis(todos);
+    final filtrados = todos.where((entry) {
+      final bateRegiao = _regiaoFiltro == null ||
+          entry.item.bairroOuRegiao.trim() == _regiaoFiltro;
+      final bateCategoria =
+          _categoriaFiltro == null || entry.item.categoria == _categoriaFiltro;
+      return bateRegiao && bateCategoria;
+    }).toList();
+
+    final primary = AppColors.activePrimary;
+    final actionColor = AppColors.activeAction;
+    final temSelecao = _selecionados.isNotEmpty;
+
+    return Scaffold(
+      backgroundColor: AppColors.backgroundCreme,
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
+              child: Row(
+                children: [
+                  _ConfigPulseButton(
+                    hoverZoom: 0.10,
+                    pulse: 0.12,
+                    onTap: () => Navigator.of(context).pop(0),
+                    child: Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: AppColors.cardSurface,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AppColors.borderSubtle),
+                      ),
+                      child: Icon(
+                        Icons.arrow_back_rounded,
+                        color: primary,
+                        size: 22,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  const Expanded(
+                    child: Text(
+                      'Apagar itens',
+                      style: TextStyle(
+                        color: AppColors.textDark,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  ),
+                  _ConfigPulseButton(
+                    hoverZoom: 0.06,
+                    pulse: 0.08,
+                    onTap: temSelecao
+                        ? _confirmarExclusao
+                        : () => Navigator.of(context).pop(0),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color:
+                            temSelecao ? actionColor : AppColors.cardSurface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: temSelecao
+                              ? actionColor
+                              : AppColors.borderSubtle,
+                        ),
+                      ),
+                      child: Text(
+                        'Pronto',
+                        style: TextStyle(
+                          color: temSelecao
+                              ? AppColors.textDark
+                              : AppColors.textDark.withValues(alpha: 0.5),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (regioes.isNotEmpty)
+              SizedBox(
+                height: 40,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  children: [
+                    _FiltroChip(
+                      label: 'Todas regiões',
+                      selecionado: _regiaoFiltro == null,
+                      activeColor: primary,
+                      onTap: () => setState(() => _regiaoFiltro = null),
+                    ),
+                    ...regioes.map(
+                      (reg) => _FiltroChip(
+                        key: ValueKey('reg_$reg'),
+                        label: reg,
+                        selecionado: _regiaoFiltro == reg,
+                        activeColor: primary,
+                        onTap: () => setState(
+                          () => _regiaoFiltro =
+                              _regiaoFiltro == reg ? null : reg,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 40,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                children: [
+                  _FiltroChip(
+                    label: 'Todas categorias',
+                    selecionado: _categoriaFiltro == null,
+                    activeColor: primary,
+                    onTap: () => setState(() => _categoriaFiltro = null),
+                  ),
+                  ...CategoriaItem.values.map(
+                    (cat) => _FiltroChip(
+                      key: ValueKey('cat_${cat.name}'),
+                      label: cat.label,
+                      selecionado: _categoriaFiltro == cat,
+                      activeColor: primary,
+                      onTap: () => setState(
+                        () => _categoriaFiltro =
+                            _categoriaFiltro == cat ? null : cat,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: filtrados.isEmpty
+                  ? Center(
+                      child: Text(
+                        'Nenhum item encontrado com esses filtros.',
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.6),
+                          fontSize: 14.5,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                      itemCount: filtrados.length,
+                      itemBuilder: (context, index) {
+                        final entry = filtrados[index];
+                        final item = entry.item;
+                        final roteiro = entry.roteiro;
+                        final marcada = _selecionados.contains(item.id);
+
+                        return Padding(
+                          key: ValueKey('item_${item.id}'),
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _ConfigPulseButton(
+                            hoverZoom: 0.015,
+                            pulse: 0.025,
+                            onTap: () => _alternarItem(item.id),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: marcada
+                                    ? actionColor.withValues(alpha: 0.22)
+                                    : AppColors.cardSurface,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: marcada
+                                      ? actionColor
+                                      : AppColors.borderSubtle,
+                                  width: marcada ? 2.4 : 1.0,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: marcada
+                                          ? actionColor.withValues(alpha: 0.35)
+                                          : primary.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Icon(
+                                      item.categoria.icon,
+                                      color: marcada
+                                          ? AppColors.textDark
+                                          : primary,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.nome,
+                                          style: const TextStyle(
+                                            color: AppColors.textDark,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${roteiro.titulo} · ${item.bairroOuRegiao} · ${item.categoria.label}',
+                                          style: TextStyle(
+                                            color: AppColors.textDark
+                                                .withValues(alpha: 0.72),
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FiltroChip extends StatelessWidget {
+  final String label;
+  final bool selecionado;
+  final Color activeColor;
+  final VoidCallback onTap;
+
+  const _FiltroChip({
+    super.key,
+    required this.label,
+    required this.selecionado,
+    required this.activeColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: _ConfigPulseButton(
+        hoverZoom: 0.04,
+        pulse: 0.05,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: selecionado ? activeColor : AppColors.cardSurface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selecionado ? activeColor : AppColors.borderSubtle,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              color: selecionado ? Colors.white : AppColors.textDark,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConfigPulseButton extends StatefulWidget {
+  final Widget child;
+  final VoidCallback onTap;
+  final double hoverZoom;
+  final double pulse;
+
+  const _ConfigPulseButton({
+    required this.child,
+    required this.onTap,
+    this.hoverZoom = 0.06,
+    this.pulse = 0.07,
+  });
+
+  @override
+  State<_ConfigPulseButton> createState() => _ConfigPulseButtonState();
+}
+
+class _ConfigPulseButtonState extends State<_ConfigPulseButton>
+    with TickerProviderStateMixin {
+  late final AnimationController _hover;
+  late final AnimationController _down;
+  late final AnimationController _pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _hover = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 160),
+      reverseDuration: const Duration(milliseconds: 220),
+    );
+    _down = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 90),
+      reverseDuration: const Duration(milliseconds: 180),
+    );
+    _pulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
+  }
+
+  @override
+  void dispose() {
+    _hover.dispose();
+    _down.dispose();
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => _hover.forward(),
+      onExit: (_) => _hover.reverse(),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => _down.forward(),
+        onTapUp: (_) => _down.reverse(),
+        onTapCancel: () => _down.reverse(),
+        onTap: () {
+          _pulse.forward(from: 0.0);
+          widget.onTap();
+        },
+        child: AnimatedBuilder(
+          animation: Listenable.merge([_hover, _down, _pulse]),
+          builder: (context, child) {
+            final h = Curves.easeOutCubic.transform(_hover.value);
+            final d = Curves.easeOut.transform(_down.value);
+            final p = math.sin(math.pi * _pulse.value);
+            final scale =
+                1.0 + widget.hoverZoom * h - 0.04 * d + widget.pulse * p;
+            return Transform.scale(scale: scale, child: child);
+          },
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}

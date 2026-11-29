@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,7 +12,42 @@ void main() {
   runApp(const StaApp());
 }
 
+enum FormatoCompartilhamento {
+  pdf(
+    titulo: 'PDF',
+    subtitulo: 'Documento formatado para leitura e impressão',
+    extensao: '.pdf',
+    icon: Icons.picture_as_pdf_outlined,
+  ),
+  arquivoSta(
+    titulo: 'Arquivo STA',
+    subtitulo: 'Formato nativo estruturado (.sta / JSON) para o app',
+    extensao: '.sta',
+    icon: Icons.data_object_rounded,
+  ),
+  dadosBrutos(
+    titulo: 'Dados brutos',
+    subtitulo: 'Texto estruturado (.txt) fácil de colar ou enviar',
+    extensao: '.txt',
+    icon: Icons.description_outlined,
+  );
+
+  final String titulo;
+  final String subtitulo;
+  final String extensao;
+  final IconData icon;
+
+  const FormatoCompartilhamento({
+    required this.titulo,
+    required this.subtitulo,
+    required this.extensao,
+    required this.icon,
+  });
+}
+
 class AppColors {
+  static bool modoDaltonico = false;
+
   static const Color backgroundCreme = Color(0xFFF6F2E9);
   static const Color tealPrimary = Color(0xFF0E6E78);
   static const Color tealWaveLight = Color(0xFF3E9BA4);
@@ -22,6 +58,23 @@ class AppColors {
   static const Color textDark = Color(0xFF162628);
   static const Color cardSurface = Color(0xFFFCF9F2);
   static const Color borderSubtle = Color(0xFFE7DFD0);
+
+  // Paleta segura para daltonismo (Okabe-Ito / alto contraste azul & âmbar)
+  static const Color cbPrimary = Color(0xFF005AB5);
+  static const Color cbWaveDark = Color(0xFF003B7A);
+  static const Color cbWaveMedium = Color(0xFF1A73D1);
+  static const Color cbWaveLight = Color(0xFF56B4E9);
+  static const Color cbAction = Color(0xFFE69F00);
+  static const Color cbHighlight = Color(0xFFF0E442);
+
+  static Color get activePrimary => modoDaltonico ? cbPrimary : tealPrimary;
+  static Color get activeWaveDark => modoDaltonico ? cbWaveDark : tealWaveDark;
+  static Color get activeWaveMedium =>
+      modoDaltonico ? cbWaveMedium : tealWaveMedium;
+  static Color get activeWaveLight =>
+      modoDaltonico ? cbWaveLight : tealWaveLight;
+  static Color get activeAction => modoDaltonico ? cbAction : coralAction;
+  static Color get activeHighlight => modoDaltonico ? cbHighlight : sunYellow;
 }
 
 enum CategoriaItem {
@@ -132,7 +185,7 @@ class ItemRoteiro {
 class RoteiroModel {
   final String id;
   final String titulo;
-  final int dias;
+  int dias;
   bool isFavorito;
   final String statusTag;
   final Color corBase;
@@ -157,6 +210,10 @@ class RoteiroModel {
     List<ItemRoteiro>? itens,
   })  : corBase = corFundo ?? corBase ?? AppColors.tealPrimary,
         itens = itens ?? [];
+
+  void atualizarDias(int novosDias) {
+    dias = novosDias.clamp(1, 365);
+  }
 }
 
 class StaApp extends StatelessWidget {
@@ -164,18 +221,23 @@ class StaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Roteiros',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: AppColors.backgroundCreme,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: AppColors.tealPrimary,
-          surface: AppColors.backgroundCreme,
-        ),
-      ),
-      home: const HomeRoteirosScreen(),
+    return AnimatedBuilder(
+      animation: StaAppState.instance,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'Roteiros',
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            useMaterial3: true,
+            scaffoldBackgroundColor: AppColors.backgroundCreme,
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: AppColors.activePrimary,
+              surface: AppColors.backgroundCreme,
+            ),
+          ),
+          home: const HomeRoteirosScreen(),
+        );
+      },
     );
   }
 }
@@ -191,6 +253,386 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
   void _toggleFavorito(String id) {
     HapticFeedback.lightImpact();
     StaAppState.instance.alternarFavorito(id);
+  }
+
+  String _slugArquivo(String titulo) {
+    final limpo = titulo
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    return limpo.isEmpty ? 'roteiro' : limpo;
+  }
+
+  String _gerarPayload(RoteiroModel roteiro, FormatoCompartilhamento formato) {
+    switch (formato) {
+      case FormatoCompartilhamento.arquivoSta:
+        final payload = {
+          'schema': 'sta.roteiro/v1',
+          'exportadoEm': DateTime.now().toIso8601String(),
+          'roteiro': {
+            'id': roteiro.id,
+            'titulo': roteiro.titulo,
+            'dias': roteiro.dias,
+            'isFavorito': roteiro.isFavorito,
+            'statusTag': roteiro.statusTag,
+            'itens': roteiro.itens
+                .map(
+                  (it) => {
+                    'id': it.id,
+                    'categoria': it.categoria.name,
+                    'nome': it.nome,
+                    'subtitulo': it.subtitulo,
+                    'localNome': it.localNome,
+                    'bairroOuRegiao': it.bairroOuRegiao,
+                    'endereco': it.endereco,
+                    'diaPrevisto': it.diaPrevisto,
+                    'horarioInicio': it.horarioInicio,
+                    'duracaoMinutos': it.duracaoMinutos,
+                    'precoEstimado': it.precoEstimado,
+                    'moeda': it.moeda,
+                    'precoEmReais': it.precoEmReais,
+                    'pagoAntecipadamente': it.pagoAntecipadamente,
+                    'codigoReserva': it.codigoReserva,
+                    'status': it.status,
+                    'comentario': it.comentario,
+                  },
+                )
+                .toList(),
+          },
+        };
+        return const JsonEncoder.withIndent('  ').convert(payload);
+
+      case FormatoCompartilhamento.dadosBrutos:
+      case FormatoCompartilhamento.pdf:
+        final buffer = StringBuffer()
+          ..writeln('ROTEIRO: ${roteiro.titulo}')
+          ..writeln(
+            'Duração: ${roteiro.dias} ${roteiro.dias == 1 ? 'dia' : 'dias'}',
+          )
+          ..writeln('Itens (${roteiro.itens.length}):');
+        for (final it in roteiro.itens) {
+          final regiao = it.bairroOuRegiao.trim().isEmpty
+              ? ''
+              : ' (${it.bairroOuRegiao.trim()})';
+          final hora =
+              it.horarioInicio.trim().isEmpty ? '' : ' · ${it.horarioInicio}';
+          buffer.writeln(
+            '- Dia ${it.diaPrevisto}: ${it.nome}$regiao [${it.categoria.label}]$hora',
+          );
+        }
+        return buffer.toString().trimRight();
+    }
+  }
+
+  void _abrirMenuCompartilhamento(
+    RoteiroModel roteiro,
+    Offset? anchorGlobalPosition,
+  ) {
+    HapticFeedback.selectionClick();
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    final size = overlay?.size ?? MediaQuery.of(context).size;
+
+    const menuWidth = 316.0;
+    final left = anchorGlobalPosition != null
+        ? (anchorGlobalPosition.dx - 8).clamp(16.0, size.width - menuWidth - 16.0)
+        : 20.0;
+    final top = anchorGlobalPosition != null
+        ? (anchorGlobalPosition.dy + 56).clamp(16.0, size.height - 340.0)
+        : 140.0;
+
+    final primary = AppColors.activePrimary;
+
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Fechar menu de compartilhamento',
+      barrierColor: Colors.black.withValues(alpha: 0.22),
+      transitionDuration: const Duration(milliseconds: 170),
+      pageBuilder: (dialogCtx, _, __) {
+        return Stack(
+          children: [
+            Positioned(
+              left: left,
+              top: top,
+              width: menuWidth,
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.backgroundCreme,
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: AppColors.borderSubtle),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.16),
+                        blurRadius: 24,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
+                        child: Text(
+                          'ESCOLHER FORMATO',
+                          style: TextStyle(
+                            color: primary,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ),
+                      ...FormatoCompartilhamento.values.map((formato) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () {
+                              Navigator.of(dialogCtx).pop();
+                              _confirmarFormatoCompartilhamento(
+                                roteiro,
+                                formato,
+                              );
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.all(13),
+                              decoration: BoxDecoration(
+                                color: AppColors.cardSurface,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: AppColors.borderSubtle,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 42,
+                                    height: 42,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.backgroundCreme,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Icon(
+                                      formato.icon,
+                                      size: 21,
+                                      color: primary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Text(
+                                              formato.titulo,
+                                              style: const TextStyle(
+                                                color: AppColors.textDark,
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              formato.extensao,
+                                              style: TextStyle(
+                                                color: primary,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          formato.subtitulo,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: AppColors.textDark
+                                                .withValues(alpha: 0.70),
+                                            fontSize: 12,
+                                            height: 1.3,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    color: AppColors.textDark
+                                        .withValues(alpha: 0.45),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+      transitionBuilder: (context, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+            alignment: Alignment.topLeft,
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
+  void _confirmarFormatoCompartilhamento(
+    RoteiroModel roteiro,
+    FormatoCompartilhamento formato,
+  ) {
+    HapticFeedback.lightImpact();
+    final nomeArquivo = '${_slugArquivo(roteiro.titulo)}${formato.extensao}';
+    final payload = _gerarPayload(roteiro, formato);
+    Clipboard.setData(ClipboardData(text: payload));
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 18),
+                  decoration: BoxDecoration(
+                    color: AppColors.borderSubtle,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: AppColors.activePrimary.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(
+                      formato.icon,
+                      color: AppColors.activePrimary,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Preparado em ${formato.titulo}',
+                          style: const TextStyle(
+                            color: AppColors.textDark,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          nomeArquivo,
+                          style: TextStyle(
+                            color: AppColors.textDark.withValues(alpha: 0.68),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                constraints: const BoxConstraints(maxHeight: 150),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.backgroundCreme,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.borderSubtle),
+                ),
+                child: SingleChildScrollView(
+                  child: Text(
+                    payload,
+                    style: TextStyle(
+                      color: AppColors.textDark.withValues(alpha: 0.85),
+                      fontSize: 12.5,
+                      height: 1.35,
+                      fontFamily: formato == FormatoCompartilhamento.arquivoSta
+                          ? 'monospace'
+                          : null,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Conteúdo copiado para a área de transferência. Em breve esta ação abrirá o menu de compartilhamento do sistema operacional.',
+                style: TextStyle(
+                  color: AppColors.textDark.withValues(alpha: 0.68),
+                  fontSize: 12.5,
+                  height: 1.35,
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.activeAction,
+                    foregroundColor: AppColors.textDark,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  onPressed: () => Navigator.of(sheetCtx).pop(),
+                  child: const Text(
+                    'Concluir',
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   void _passarParaProximo() {
@@ -210,7 +652,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
     });
   }
 
-  Future<void> _abrirIncluirItem(RoteiroModel roteiroAtual) async {
+  Future<void> _abrirIncluirItem(RoteiroModel? roteiroAtual) async {
     HapticFeedback.lightImpact();
     final resultado = await Navigator.of(context).push<String>(
       MaterialPageRoute<String>(
@@ -227,14 +669,16 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
         SnackBar(
           content: Text(resultado),
           behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.tealWaveDark,
+          backgroundColor: AppColors.activeWaveDark,
         ),
       );
     }
   }
 
   Future<void> _abrirConfiguracoes() async {
-    HapticFeedback.selectionClick();
+    HapticFeedback.lightImpact();
+    await Future<void>.delayed(const Duration(milliseconds: 110));
+    if (!mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => const ConfiguracoesScreen(),
@@ -361,7 +805,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                     height: 54,
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.coralAction,
+                        backgroundColor: AppColors.activeAction,
                         foregroundColor: AppColors.textDark,
                         elevation: 0,
                         shape: RoundedRectangleBorder(
@@ -380,6 +824,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                             isFavorito: StaAppState.instance.roteiros.isEmpty,
                           ),
                         );
+                        StaAppState.instance.persistirAgora();
                         setState(() {});
                         Navigator.of(context).pop();
                       },
@@ -407,7 +852,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
       animation: StaAppState.instance,
       builder: (context, _) {
         final roteiros = StaAppState.instance.roteiros;
-        final roteiroAtual = roteiros.first;
+        final roteiroAtual = roteiros.isNotEmpty ? roteiros.first : null;
 
         return Scaffold(
           backgroundColor: AppColors.backgroundCreme,
@@ -416,7 +861,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 14, 24, 10),
+                  padding: const EdgeInsets.fromLTRB(24, 14, 24, 6),
                   child: Row(
                     children: [
                       const Expanded(
@@ -439,19 +884,63 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                 ),
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 18),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        return _DeckRoteiros(
-                          roteiros: roteiros,
-                          cardWidth: constraints.maxWidth,
-                          cardHeight: constraints.maxHeight,
-                          onToggleFavorito: _toggleFavorito,
-                          onSwipeComplete: _passarParaProximo,
-                          onTapCard: () => _abrirDetalhesRoteiro(roteiroAtual),
-                        );
-                      },
-                    ),
+                    padding: const EdgeInsets.fromLTRB(24, 4, 24, 10),
+                    child: roteiros.isEmpty
+                        ? Center(
+                            child: Container(
+                              padding: const EdgeInsets.all(24),
+                              decoration: BoxDecoration(
+                                color: AppColors.cardSurface,
+                                borderRadius: BorderRadius.circular(28),
+                                border: Border.all(
+                                  color: AppColors.borderSubtle,
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.explore_off_outlined,
+                                    size: 40,
+                                    color: AppColors.activePrimary,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  const Text(
+                                    'Nenhum roteiro ativo no baralho',
+                                    style: TextStyle(
+                                      color: AppColors.textDark,
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Crie um novo roteiro para começar. Seus itens individuais continuam salvos.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: AppColors.textDark
+                                          .withValues(alpha: 0.68),
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : LayoutBuilder(
+                            builder: (context, constraints) {
+                              return _DeckRoteiros(
+                                roteiros: roteiros,
+                                cardWidth: constraints.maxWidth,
+                                cardHeight: constraints.maxHeight,
+                                onToggleFavorito: _toggleFavorito,
+                                onShareRoteiro: _abrirMenuCompartilhamento,
+                                onSwipeComplete: _passarParaProximo,
+                                onTapCard: () =>
+                                    _abrirDetalhesRoteiro(roteiroAtual!),
+                              );
+                            },
+                          ),
                   ),
                 ),
                 Padding(
@@ -473,7 +962,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                         child: _BottomActionButton(
                           icon: Icons.add_location_alt_outlined,
                           label: 'Incluir item',
-                          backgroundColor: AppColors.coralAction,
+                          backgroundColor: AppColors.activeAction,
                           foregroundColor: AppColors.textDark,
                           onTap: () => _abrirIncluirItem(roteiroAtual),
                         ),
@@ -492,14 +981,16 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
 
 // ============================================================================
 // BARALHO DE ROTEIROS
-// Cartas quadradas, movimento contínuo (a carta da frente SEMPRE vai para o
-// fundo, saindo pelo lado em que você arrastou) e volume com luz e sombra.
+// Cartas com altura levemente expandida, centralização vertical e deslocamento
+// horizontal dinâmico conforme a quantidade de cards no baralho.
 // ============================================================================
 class _DeckRoteiros extends StatefulWidget {
   final List<RoteiroModel> roteiros;
   final double cardWidth; // área disponível (largura)
   final double cardHeight; // área disponível (altura)
   final ValueChanged<String> onToggleFavorito;
+  final void Function(RoteiroModel roteiro, Offset? anchorGlobalPosition)
+      onShareRoteiro;
   final VoidCallback onSwipeComplete;
   final VoidCallback onTapCard;
 
@@ -509,6 +1000,7 @@ class _DeckRoteiros extends StatefulWidget {
     required this.cardWidth,
     required this.cardHeight,
     required this.onToggleFavorito,
+    required this.onShareRoteiro,
     required this.onSwipeComplete,
     required this.onTapCard,
   });
@@ -521,8 +1013,8 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
     with TickerProviderStateMixin {
   // ---- Ajustes de sensação (mexa aqui primeiro) ---------------------------
   static const int _maxVisible = 4; // 3 cartas visíveis + 1 entrando
-  static const double _ladoMaximo = 420.0; // tamanho máximo do card (px)
-  static const double _aspecto = 1.0; // altura / largura (1.0 = quadrado)
+  static const double _ladoMaximo = 440.0; // largura máxima do card (px)
+  static const double _aspecto = 1.14; // altura / largura (ligeiramente mais alto)
   static const double _outFactor = 0.88; // quanto a carta sai (x largura)
   static const double _stepScale = 0.065; // encolhimento por posição
   static const double _stepDx = 22.0; // deslocamento lateral por posição
@@ -558,8 +1050,6 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
 
     _swipe.addStatusListener((status) {
       if (status != AnimationStatus.completed) return;
-      // A posição final desta animação é IDÊNTICA à posição de repouso da
-      // nova ordem, então reordenar + reset não causa nenhum salto.
       widget.onSwipeComplete();
       _swipe.reset();
       _dragDx = 0.0;
@@ -573,10 +1063,10 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
     super.dispose();
   }
 
-  /// Lado do card: o maior quadrado que cabe na área disponível.
-  double _lado() {
+  /// Largura do card: aproveita a altura disponível com _aspecto e respeita limites.
+  double _larguraCard() {
     final porLargura = widget.cardWidth;
-    final porAltura = (widget.cardHeight - 24.0) / _aspecto;
+    final porAltura = (widget.cardHeight - 16.0) / _aspecto;
     return math.min(math.min(porLargura, porAltura), _ladoMaximo)
         .clamp(160.0, _ladoMaximo)
         .toDouble();
@@ -584,7 +1074,7 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
 
   // ---- Hover (mouse) --------------------------------------------------------
   void _onHoverEnter(String id, bool isFront) {
-    if (!isFront) return; // só a carta da frente reage
+    if (!isFront) return;
     _hoveredFrontId = id;
     _press.forward();
   }
@@ -595,7 +1085,6 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
     if (!_gestureActive) _press.reverse();
   }
 
-  /// Solta o zoom, a menos que o mouse ainda esteja em cima da carta da frente.
   void _soltarPress() {
     if (_hoveredFrontId == null) _press.reverse();
   }
@@ -613,25 +1102,21 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
     if (!_gestureActive) return;
     _dragDx += details.delta.dx;
 
-    // Só troca de lado quando a carta está parada no centro (t = 0),
-    // então a troca é invisível.
     if (_dragDx * _dir <= 0 && _dragDx.abs() > 2.0) {
       _dir = _dragDx < 0 ? -1 : 1;
     }
 
-    final out = _lado() * _outFactor;
+    final out = _larguraCard() * _outFactor;
     final x = ((_dragDx * _dir) / out).clamp(0.0, 1.0).toDouble();
-    // A carta usa dx = out * sin(pi * t); aqui invertemos para que ela
-    // acompanhe o dedo exatamente.
     _swipe.value = math.asin(x) / math.pi;
   }
 
   void _onDragEnd(DragEndDetails details) {
     if (!_gestureActive) return;
     _gestureActive = false;
-    _soltarPress(); // solta ANTES de terminar, para não "pular" no fim
+    _soltarPress();
 
-    final lado = _lado();
+    final lado = _larguraCard();
     final progressDx =
         (_dragDx * _dir).clamp(0.0, lado * _outFactor).toDouble();
     final velocity = (details.primaryVelocity ?? 0.0) * _dir;
@@ -683,7 +1168,6 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
     final podeArrastar = widget.roteiros.length > 1;
 
     return GestureDetector(
-      // deferToChild: só responde onde há um pixel real da carta da frente.
       behavior: HitTestBehavior.deferToChild,
       onTapDown: (_) {
         if (!_gestureActive && !_swipe.isAnimating) _press.forward();
@@ -703,8 +1187,8 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
         child: AnimatedBuilder(
           animation: Listenable.merge([_swipe, _press]),
           builder: (context, _) {
-            final lado = _lado();
-            return _buildDeck(lado, lado * _aspecto);
+            final cardWidth = _larguraCard();
+            return _buildDeck(cardWidth, cardWidth * _aspecto);
           },
         ),
       ),
@@ -719,29 +1203,38 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
     final out = cardWidth * _outFactor;
     final arc = math.sin(math.pi * t); // 0 -> 1 -> 0
     final lastSlot = math.min(n - 1, _maxVisible - 1).toDouble();
-    final movingIdx = n > 1 ? 0 : -1; // sempre a carta da frente
+    final movingIdx = n > 1 ? 0 : -1;
+
+    // Compensação horizontal dinâmica:
+    // - 1 card: 0.0 (centralizado exatamente)
+    // - >1 card: recua levemente para a esquerda conforme há escadinha à direita,
+    //   respeitando o espaço lateral disponível para nunca tocar a borda esquerda.
+    final visibleCamadas = math.min(n - 1, _maxVisible - 1).toDouble();
+    final maxRecuoSeguro =
+        math.max(0.0, (widget.cardWidth - cardWidth) * 0.5 - 6.0);
+    final dynamicLeftShift =
+        -(visibleCamadas * _stepDx * 0.55).clamp(0.0, maxRecuoSeguro);
+
+    // Compensação vertical leve para equilibrar a escadinha inferior
+    final dynamicTopShift = -(visibleCamadas * _stepDy * 0.35);
 
     final indices = <int>{
       for (var i = 0; i < math.min(n, _maxVisible); i++) i,
     };
 
-    // 1) Profundidade contínua de cada carta (0 = frente, 1 = segunda...).
     final entries = <({int i, double depth, double key, bool moving})>[];
     for (final i in indices) {
       final moving = i == movingIdx;
-      // A carta da frente desce até o último lugar; as demais sobem uma posição.
       final double depth = moving ? lastSlot * t : i - t;
-      if (depth >= _maxVisible - 1) continue; // invisível
+      if (depth >= _maxVisible - 1) continue;
 
-      // 2) Ordem de pintura: a carta que viaja troca de plano no pico (t=0.5),
-      //    quando está quase toda fora do baralho.
       double key = depth;
       if (moving) {
         key = t < 0.5 ? -10.0 : 100.0;
       }
       entries.add((i: i, depth: depth, key: key, moving: moving));
     }
-    entries.sort((a, b) => b.key.compareTo(a.key)); // fundo primeiro
+    entries.sort((a, b) => b.key.compareTo(a.key));
 
     final children = <Widget>[];
     for (final e in entries) {
@@ -756,8 +1249,8 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
       final lift = moving ? math.max(press * front, arcT) : press * front;
       final scale =
           1.0 - _stepScale * depth + _pressZoom * press * front + 0.04 * arcT;
-      final dx = _stepDx * depth + arcDx;
-      final dy = _stepDy * depth - 12.0 * arcT;
+      final dx = dynamicLeftShift + _stepDx * depth + arcDx;
+      final dy = dynamicTopShift + _stepDy * depth - 12.0 * arcT;
 
       final rotZ = moving ? _dir * 0.05 * arc : 0.0;
       final rotY =
@@ -774,12 +1267,10 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
           lift: lift,
           light: light,
           onToggleFavorito: () => widget.onToggleFavorito(roteiro.id),
+          onShareRoteiro: (anchor) => widget.onShareRoteiro(roteiro, anchor),
         ),
       );
 
-      // Hover (mouse/web/desktop): zoom ao passar sobre QUALQUER pixel da
-      // carta da frente. Fica antes dos Transforms para respeitar a
-      // posição/escala real.
       final isFront = depth < 0.75;
       final cardId = roteiro.id;
       card = MouseRegion(
@@ -789,8 +1280,6 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
         child: card,
       );
 
-      // Só a carta da frente é "tocável". As de trás ficam transparentes
-      // para toques, então a faixa que aparece delas não abre nada.
       card = IgnorePointer(ignoring: !isFront, child: card);
 
       card = Transform.translate(
@@ -812,15 +1301,19 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
       final opacity = (_maxVisible - 1 - depth).clamp(0.0, 1.0).toDouble();
       if (opacity < 0.999) card = Opacity(opacity: opacity, child: card);
 
-      // A Key evita que o estado interno troque de carta quando a ordem
-      // dos filhos muda.
       children.add(KeyedSubtree(key: ValueKey(roteiro.id), child: card));
     }
 
-    return Stack(
-      alignment: Alignment.center,
-      clipBehavior: Clip.none,
-      children: children,
+    return Center(
+      child: SizedBox(
+        width: widget.cardWidth,
+        height: widget.cardHeight,
+        child: Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: children,
+        ),
+      ),
     );
   }
 }
@@ -835,9 +1328,6 @@ Color _escurecer(Color c, double quanto) {
 
 // ============================================================================
 // CARD DO ROTEIRO — luz, sombra e profundidade
-// depth: 0 = frente, 1 = segunda carta, 2 = terceira...
-// lift:  0..1, carta "levantada" (toque, mouse ou em movimento)
-// light: -1..1, desloca o reflexo conforme a carta se move
 // ============================================================================
 class _RoteiroHeroCard extends StatelessWidget {
   final RoteiroModel roteiro;
@@ -845,6 +1335,7 @@ class _RoteiroHeroCard extends StatelessWidget {
   final double lift;
   final double light;
   final VoidCallback onToggleFavorito;
+  final ValueChanged<Offset?> onShareRoteiro;
 
   const _RoteiroHeroCard({
     required this.roteiro,
@@ -852,6 +1343,7 @@ class _RoteiroHeroCard extends StatelessWidget {
     this.lift = 0.0,
     this.light = 0.0,
     required this.onToggleFavorito,
+    required this.onShareRoteiro,
   });
 
   @override
@@ -872,23 +1364,37 @@ class _RoteiroHeroCard extends StatelessWidget {
     final front = (1.0 - depth).clamp(0.0, 1.0).toDouble();
     final shadowFade = 1.0 - 0.55 * depth.clamp(0.0, 1.0).toDouble();
     final k = 0.4 + 0.6 * front;
-    final bordaEspessura = _escurecer(roteiro.corBase, 0.22);
-    final sombra = _escurecer(roteiro.corBase, 0.34);
+
+    final effectiveBase =
+        AppColors.modoDaltonico ? AppColors.cbPrimary : roteiro.corBase;
+    final effectiveOnda1 =
+        AppColors.modoDaltonico ? AppColors.cbWaveDark : roteiro.corOnda1;
+    final effectiveOnda2 =
+        AppColors.modoDaltonico ? AppColors.cbWaveMedium : roteiro.corOnda2;
+    final effectiveOnda3 =
+        AppColors.modoDaltonico ? AppColors.cbWaveLight : roteiro.corOnda3;
+
+    final bordaEspessura = _escurecer(effectiveBase, 0.22);
+    final sombra = _escurecer(effectiveBase, 0.34);
+
+    // Esmaecimento até 0.0 na metade do percurso (depth >= 0.5).
+    final double halfWayFade =
+        (1.0 - (depth / 0.5)).clamp(0.0, 1.0).toDouble();
+    final double actionVisibility =
+        (0.90 * halfWayFade).clamp(0.0, 0.90).toDouble();
 
     return Container(
       width: double.infinity,
       height: double.infinity,
       decoration: BoxDecoration(
-        color: roteiro.corBase,
+        color: effectiveBase,
         borderRadius: BorderRadius.circular(32),
         boxShadow: [
-          // Espessura do cartão (borda inferior sólida)
           BoxShadow(
             color: bordaEspessura.withValues(alpha: 0.85),
             offset: const Offset(0, 3),
             blurRadius: 0,
           ),
-          // Sombra de contato (curta e firme)
           BoxShadow(
             color: sombra.withValues(
               alpha: ((0.28 + 0.10 * lift) * shadowFade).clamp(0.0, 1.0),
@@ -896,7 +1402,6 @@ class _RoteiroHeroCard extends StatelessWidget {
             blurRadius: 8 + 6 * lift,
             offset: Offset(1, 5 + 4 * lift),
           ),
-          // Sombra ambiente (longa e suave; cresce quando a carta levanta)
           BoxShadow(
             color: sombra.withValues(
               alpha: ((0.22 + 0.12 * lift) * shadowFade).clamp(0.0, 1.0),
@@ -914,14 +1419,12 @@ class _RoteiroHeroCard extends StatelessWidget {
             Positioned.fill(
               child: CustomPaint(
                 painter: _CardWavesPainter(
-                  corOnda1: roteiro.corOnda1,
-                  corOnda2: roteiro.corOnda2,
-                  corOnda3: roteiro.corOnda3,
+                  corOnda1: effectiveOnda1,
+                  corOnda2: effectiveOnda2,
+                  corOnda3: effectiveOnda3,
                 ),
               ),
             ),
-
-            // Escurecimento por profundidade (cartas de trás ficam mais escuras)
             if (depth > 0.01)
               Positioned.fill(
                 child: IgnorePointer(
@@ -932,8 +1435,6 @@ class _RoteiroHeroCard extends StatelessWidget {
                   ),
                 ),
               ),
-
-            // Luz direcional: topo-esquerda claro, base-direita escura
             Positioned.fill(
               child: IgnorePointer(
                 child: DecoratedBox(
@@ -952,8 +1453,6 @@ class _RoteiroHeroCard extends StatelessWidget {
                 ),
               ),
             ),
-
-            // Reflexo (brilho) que desliza conforme a carta se move
             Positioned.fill(
               child: IgnorePointer(
                 child: DecoratedBox(
@@ -970,8 +1469,6 @@ class _RoteiroHeroCard extends StatelessWidget {
                 ),
               ),
             ),
-
-            // Sombra interna na base: dá volume e melhora a leitura do texto
             Positioned.fill(
               child: IgnorePointer(
                 child: DecoratedBox(
@@ -988,8 +1485,6 @@ class _RoteiroHeroCard extends StatelessWidget {
                 ),
               ),
             ),
-
-            // Bisel: borda clara em cima/esquerda, escura embaixo/direita
             Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(
@@ -997,18 +1492,28 @@ class _RoteiroHeroCard extends StatelessWidget {
                 ),
               ),
             ),
-
             Padding(
               padding: const EdgeInsets.all(24),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _FavoriteStarButton(
-                        isFavorito: roteiro.isFavorito,
-                        onTap: onToggleFavorito,
+                      IgnorePointer(
+                        ignoring: actionVisibility <= 0.02,
+                        child: _ShareCardButton(
+                          visibility: actionVisibility,
+                          onTapWithAnchor: onShareRoteiro,
+                        ),
+                      ),
+                      IgnorePointer(
+                        ignoring: actionVisibility <= 0.02,
+                        child: _FavoriteStarButton(
+                          isFavorito: roteiro.isFavorito,
+                          visibility: actionVisibility,
+                          onTap: onToggleFavorito,
+                        ),
                       ),
                     ],
                   ),
@@ -1054,7 +1559,7 @@ class _RoteiroHeroCard extends StatelessWidget {
 
 class _BevelPainter extends CustomPainter {
   final double radius;
-  final double strength; // 0..1 (1 = carta da frente)
+  final double strength;
 
   const _BevelPainter({required this.radius, required this.strength});
 
@@ -1181,12 +1686,13 @@ class _ProfileTopButtonState extends State<_ProfileTopButton> {
 
   @override
   Widget build(BuildContext context) {
+    final activePrimary = AppColors.activePrimary;
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: _PulseScale(
         hoverZoom: 0.11,
-        pulse: 0.14,
+        pulse: 0.16,
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
@@ -1197,24 +1703,76 @@ class _ProfileTopButtonState extends State<_ProfileTopButton> {
             shape: BoxShape.circle,
             border: Border.all(
               color: _hovered
-                  ? AppColors.tealPrimary.withValues(alpha: 0.45)
+                  ? activePrimary.withValues(alpha: 0.45)
                   : AppColors.borderSubtle,
               width: 1.2,
             ),
             boxShadow: [
               BoxShadow(
-                color: AppColors.tealPrimary.withValues(
-                  alpha: _hovered ? 0.16 : 0.05,
+                color: activePrimary.withValues(
+                  alpha: _hovered ? 0.18 : 0.05,
                 ),
                 blurRadius: _hovered ? 14 : 6,
                 offset: const Offset(0, 4),
               ),
             ],
           ),
-          child: const Icon(
+          child: Icon(
             Icons.person_outline_rounded,
-            color: AppColors.tealPrimary,
+            color: activePrimary,
             size: 24,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShareCardButton extends StatefulWidget {
+  final double visibility; // 0.0 .. 0.90
+  final ValueChanged<Offset?> onTapWithAnchor;
+
+  const _ShareCardButton({
+    required this.visibility,
+    required this.onTapWithAnchor,
+  });
+
+  @override
+  State<_ShareCardButton> createState() => _ShareCardButtonState();
+}
+
+class _ShareCardButtonState extends State<_ShareCardButton> {
+  bool _hovered = false;
+
+  void _handleTap() {
+    final box = context.findRenderObject() as RenderBox?;
+    final anchor = box?.localToGlobal(Offset.zero);
+    widget.onTapWithAnchor(anchor);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = widget.visibility.clamp(0.0, 0.90).toDouble();
+    final bgAlpha = (_hovered ? 0.18 : 0.10) * v;
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: _PulseScale(
+        hoverZoom: 0.12,
+        pulse: 0.18,
+        onTap: _handleTap,
+        child: Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: bgAlpha.clamp(0.0, 1.0)),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(
+            Icons.ios_share_rounded,
+            color: Colors.white.withValues(alpha: v),
+            size: 26,
           ),
         ),
       ),
@@ -1224,10 +1782,12 @@ class _ProfileTopButtonState extends State<_ProfileTopButton> {
 
 class _FavoriteStarButton extends StatefulWidget {
   final bool isFavorito;
+  final double visibility; // 0.0 .. 0.90
   final VoidCallback onTap;
 
   const _FavoriteStarButton({
     required this.isFavorito,
+    required this.visibility,
     required this.onTap,
   });
 
@@ -1240,6 +1800,14 @@ class _FavoriteStarButtonState extends State<_FavoriteStarButton> {
 
   @override
   Widget build(BuildContext context) {
+    final v = widget.visibility.clamp(0.0, 0.90).toDouble();
+    final bgAlpha = (widget.isFavorito
+            ? (_hovered ? 0.24 : 0.17)
+            : (_hovered ? 0.18 : 0.10)) *
+        v;
+    final baseIconColor =
+        widget.isFavorito ? AppColors.activeHighlight : Colors.white;
+
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -1247,29 +1815,19 @@ class _FavoriteStarButtonState extends State<_FavoriteStarButton> {
         hoverZoom: 0.12,
         pulse: 0.18,
         onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+        child: Container(
           width: 48,
           height: 48,
           decoration: BoxDecoration(
-            color: widget.isFavorito
-                ? Colors.white.withValues(alpha: _hovered ? 0.30 : 0.22)
-                : Colors.white.withValues(alpha: _hovered ? 0.22 : 0.12),
+            color: Colors.white.withValues(alpha: bgAlpha.clamp(0.0, 1.0)),
             shape: BoxShape.circle,
           ),
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            transitionBuilder: (child, anim) =>
-                ScaleTransition(scale: anim, child: child),
-            child: Icon(
-              widget.isFavorito
-                  ? Icons.star_rounded
-                  : Icons.star_border_rounded,
-              key: ValueKey(widget.isFavorito),
-              color:
-                  widget.isFavorito ? AppColors.sunYellow : Colors.white,
-              size: 26,
-            ),
+          child: Icon(
+            widget.isFavorito
+                ? Icons.star_rounded
+                : Icons.star_border_rounded,
+            color: baseIconColor.withValues(alpha: v),
+            size: 26,
           ),
         ),
       ),
@@ -1304,6 +1862,9 @@ class _BottomActionButtonState extends State<_BottomActionButton> {
   @override
   Widget build(BuildContext context) {
     final isPrimary = widget.borderColor == null;
+    final activePrimary = AppColors.activePrimary;
+    final activeAction = AppColors.activeAction;
+
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -1320,7 +1881,7 @@ class _BottomActionButtonState extends State<_BottomActionButton> {
             border: widget.borderColor != null
                 ? Border.all(
                     color: _hovered
-                        ? AppColors.tealPrimary.withValues(alpha: 0.45)
+                        ? activePrimary.withValues(alpha: 0.45)
                         : widget.borderColor!,
                     width: 1.2,
                   )
@@ -1328,7 +1889,7 @@ class _BottomActionButtonState extends State<_BottomActionButton> {
             boxShadow: isPrimary
                 ? [
                     BoxShadow(
-                      color: AppColors.coralAction.withValues(
+                      color: activeAction.withValues(
                         alpha: _hovered ? 0.45 : 0.25,
                       ),
                       blurRadius: _hovered ? 20 : 12,

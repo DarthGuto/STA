@@ -1,8 +1,11 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/main.dart';
+import 'package:frontend/services/captura_ia_service.dart';
 import 'package:frontend/state/app_state.dart';
+import 'package:image_picker/image_picker.dart';
 
 class IncluirItemScreen extends StatefulWidget {
   final List<RoteiroModel>? roteiros;
@@ -19,12 +22,14 @@ class IncluirItemScreen extends StatefulWidget {
 }
 
 class _IncluirItemScreenState extends State<IncluirItemScreen> {
+  final ImagePicker _imagePicker = ImagePicker();
   late bool _modoCamera;
   bool _processandoCaptura = false;
+  String _statusProcessamento = 'Preparando captura...';
   ItemRoteiro? _itemCapturado;
+  String? _avisoUltimaAnalise;
   late String _roteiroDestinoId;
 
-  // Controladores do modo manual
   final _nomeCtrl = TextEditingController();
   final _subtituloCtrl = TextEditingController();
   final _localCtrl = TextEditingController();
@@ -45,6 +50,15 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
   List<RoteiroModel> get _listaRoteiros =>
       widget.roteiros ?? StaAppState.instance.roteiros;
 
+  bool get _isMacOsDesktop =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+
+  bool get _suportaCameraNativaImagePicker {
+    if (kIsWeb) return false;
+    return defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.android;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -54,9 +68,11 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     final lista = _listaRoteiros;
     if (widget.roteiroInicial != null) {
       _roteiroDestinoId = widget.roteiroInicial!.id;
-    } else {
+    } else if (lista.isNotEmpty) {
       final favorito = lista.where((r) => r.isFavorito).firstOrNull;
       _roteiroDestinoId = (favorito ?? lista.first).id;
+    } else {
+      _roteiroDestinoId = '';
     }
 
     _horaFocus.addListener(() {
@@ -77,8 +93,9 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     super.dispose();
   }
 
-  RoteiroModel get _roteiroDestino {
+  RoteiroModel? get _roteiroDestino {
     final lista = _listaRoteiros;
+    if (lista.isEmpty) return null;
     return lista.firstWhere(
       (r) => r.id == _roteiroDestinoId,
       orElse: () => lista.first,
@@ -136,8 +153,252 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     setState(() {
       _modoCamera = paraCamera;
       _itemCapturado = null;
+      _avisoUltimaAnalise = null;
       _processandoCaptura = false;
     });
+  }
+
+  Future<void> _aoTocarDisparadorCamera() async {
+    if (_processandoCaptura) return;
+
+    if (_suportaCameraNativaImagePicker) {
+      await _capturarComImagePicker(ImageSource.camera);
+      return;
+    }
+
+    HapticFeedback.selectionClick();
+    final tituloAmbiente = kIsWeb
+        ? 'Câmera no navegador (Web)'
+        : (_isMacOsDesktop
+            ? 'Câmera nativa no macOS'
+            : 'Câmera nativa neste dispositivo');
+
+    final mensagemAmbiente = kIsWeb
+        ? 'Você pode selecionar uma imagem agora para passar pelo tratamento de IA e revisar na prévia, ou usar a inclusão manual.'
+        : (_isMacOsDesktop
+            ? 'No macOS, a câmera nativa via image_picker não abre a câmera diretamente e abriria o seletor de pastas. Escolha um arquivo de imagem, use um atalho de teste ou vá para a inclusão manual.'
+            : 'A câmera nativa não está disponível neste ambiente. Você pode selecionar um arquivo ou preencher manualmente.');
+
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 18),
+                  decoration: BoxDecoration(
+                    color: AppColors.borderSubtle,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              Text(
+                tituloAmbiente,
+                style: const TextStyle(
+                  color: AppColors.textDark,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                mensagemAmbiente,
+                style: TextStyle(
+                  color: AppColors.textDark.withValues(alpha: 0.72),
+                  fontSize: 13.5,
+                  height: 1.38,
+                ),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.activePrimary,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  onPressed: () {
+                    Navigator.of(sheetCtx).pop();
+                    _capturarComImagePicker(ImageSource.gallery);
+                  },
+                  icon: const Icon(Icons.photo_library_outlined, size: 19),
+                  label: const Text(
+                    'Escolher imagem e analisar',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.textDark,
+                    side: const BorderSide(color: AppColors.borderSubtle),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  onPressed: () {
+                    Navigator.of(sheetCtx).pop();
+                    _alternarModo(false);
+                  },
+                  icon: const Icon(Icons.edit_note_rounded, size: 19),
+                  label: const Text(
+                    'Ir para inclusão manual',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _capturarComImagePicker(ImageSource fonte) async {
+    if (_processandoCaptura) return;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _processandoCaptura = true;
+      _statusProcessamento = 'Selecionando imagem...';
+      _itemCapturado = null;
+      _avisoUltimaAnalise = null;
+    });
+
+    final origemLabel = fonte == ImageSource.camera ? 'CÂMERA' : 'GALERIA';
+    final perfil = StaAppState.instance.perfilResolucaoCamera;
+    final moedaPreferida = StaAppState.instance.moedaPreferida;
+
+    try {
+      final XFile? foto = await _imagePicker.pickImage(
+        source: fonte,
+        maxWidth: perfil.maxWidth,
+        maxHeight: perfil.maxHeight,
+        imageQuality: perfil.imageQuality,
+      );
+
+      if (!mounted) return;
+
+      if (foto == null) {
+        setState(() => _processandoCaptura = false);
+        return;
+      }
+
+      setState(() {
+        _statusProcessamento = 'Enviando para tratamento com IA...';
+      });
+
+      final bytesImagem = await foto.readAsBytes();
+      final nomeArquivo = foto.name.trim().isEmpty
+          ? (fonte == ImageSource.camera
+              ? 'captura_camera.jpg'
+              : 'imagem_galeria.jpg')
+          : foto.name.trim();
+
+      final analise = await CapturaIaService.instance.analisarImagem(
+        bytesImagem: bytesImagem,
+        nomeArquivo: nomeArquivo,
+        roteiroId: _roteiroDestinoId,
+        diaPrevisto: 1,
+        mimeType: foto.mimeType,
+      );
+
+      if (!mounted) return;
+
+      final precoEmReais = moedaPreferida.converterParaReais(
+        analise.precoEstimado,
+      );
+
+      final item = ItemRoteiro(
+        id: 'cap-${DateTime.now().millisecondsSinceEpoch}',
+        roteiroId: _roteiroDestinoId,
+        categoria: analise.categoria,
+        nome: analise.nome,
+        subtitulo: analise.subtitulo,
+        localNome: analise.localNome.isNotEmpty
+            ? analise.localNome
+            : nomeArquivo,
+        bairroOuRegiao: analise.bairroOuRegiao.isNotEmpty
+            ? analise.bairroOuRegiao
+            : 'A identificar',
+        endereco: analise.endereco.isNotEmpty ? analise.endereco : foto.path,
+        latitude: 0,
+        longitude: 0,
+        diaPrevisto: 1,
+        horarioInicio: '12:30',
+        duracaoMinutos: 60,
+        precoEstimado: analise.precoEstimado,
+        moeda: analise.moeda,
+        precoEmReais: precoEmReais,
+        pagoAntecipadamente: false,
+        codigoReserva: analise.veioDaApi
+            ? 'IA-${analise.modeloEfetivo ?? "API"}'
+            : 'IA-LOCAL-$origemLabel',
+        status: 'Desejado',
+        prioridade: 1,
+        avaliacao: 4.8,
+        linkExterno: foto.path,
+        tags: [
+          'Digitalizado',
+          origemLabel,
+          perfil.label,
+          analise.categoria.label,
+          if (analise.veioDaApi) 'IA',
+        ],
+        comentario: analise.comentario.isNotEmpty
+            ? analise.comentario
+            : '${analise.resumoPerfilAplicado} · $nomeArquivo',
+      );
+
+      setState(() {
+        _processandoCaptura = false;
+        _itemCapturado = item;
+        _avisoUltimaAnalise = analise.aviso;
+      });
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      setState(() => _processandoCaptura = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Não foi possível acessar ${fonte == ImageSource.camera ? 'a câmera' : 'as imagens'}: ${e.message ?? 'verifique as permissões do dispositivo'}.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _processandoCaptura = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Recurso de imagem indisponível neste ambiente. Você pode usar os atalhos de teste ou a inclusão manual.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Future<void> _simularCaptura({
@@ -155,10 +416,12 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     HapticFeedback.mediumImpact();
     setState(() {
       _processandoCaptura = true;
+      _statusProcessamento = 'Analisando captura...';
       _itemCapturado = null;
+      _avisoUltimaAnalise = null;
     });
 
-    await Future<void>.delayed(const Duration(milliseconds: 650));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
     if (!mounted) return;
 
     final item = ItemRoteiro(
@@ -203,6 +466,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
 
     setState(() {
       _itemCapturado = null;
+      _avisoUltimaAnalise = null;
       _processandoCaptura = false;
     });
 
@@ -272,9 +536,9 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                     ),
                     Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.history_rounded,
-                          color: AppColors.tealPrimary,
+                          color: AppColors.activePrimary,
                           size: 22,
                         ),
                         const SizedBox(width: 8),
@@ -290,8 +554,8 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                         ),
                         Text(
                           '${itensStandBy.length}',
-                          style: const TextStyle(
-                            color: AppColors.tealPrimary,
+                          style: TextStyle(
+                            color: AppColors.activePrimary,
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
                           ),
@@ -388,7 +652,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                         vertical: 8,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: AppColors.tealPrimary,
+                                        color: AppColors.activePrimary,
                                         borderRadius: BorderRadius.circular(12),
                                       ),
                                       child: const Text(
@@ -432,8 +696,10 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
   }
 
   void _vincularItemAoRoteiroEscolhido(ItemRoteiro item) {
-    HapticFeedback.lightImpact();
     final destino = _roteiroDestino;
+    if (destino == null) return;
+    HapticFeedback.lightImpact();
+
     final vinculado = ItemRoteiro(
       id: item.id,
       roteiroId: destino.id,
@@ -490,7 +756,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
 
     final novo = ItemRoteiro(
       id: 'man-${DateTime.now().millisecondsSinceEpoch}',
-      roteiroId: destino.id,
+      roteiroId: destino?.id ?? '',
       categoria: _categoriaManual,
       nome: nome,
       subtitulo: _subtituloCtrl.text.trim().isEmpty
@@ -524,7 +790,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
       comentario: '',
     );
 
-    if (incluirNoRoteiro) {
+    if (incluirNoRoteiro && destino != null) {
       StaAppState.instance.incluirItemNoRoteiro(destino.id, novo);
       Navigator.of(context).pop('Incluído em "${destino.titulo}"');
     } else {
@@ -544,14 +810,13 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     );
   }
 
-  // ===========================================================================
-  // MODO 1: CÂMERA (Disparador central + Galeria à esq. + Manual à dir.)
-  // ===========================================================================
   Widget _buildCameraView() {
     return AnimatedBuilder(
       animation: StaAppState.instance,
       builder: (context, _) {
         final qtdStandBy = StaAppState.instance.standByCapturas.length;
+        final perfil = StaAppState.instance.perfilResolucaoCamera;
+        final politicaRede = StaAppState.instance.politicaRedeEnvio;
         final roteiros = _listaRoteiros;
 
         return Column(
@@ -590,25 +855,27 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                           vertical: 7,
                         ),
                         decoration: BoxDecoration(
-                          color: AppColors.sunYellow.withValues(alpha: 0.20),
+                          color:
+                              AppColors.activeHighlight.withValues(alpha: 0.20),
                           borderRadius: BorderRadius.circular(999),
                           border: Border.all(
-                            color: AppColors.sunYellow.withValues(alpha: 0.55),
+                            color:
+                                AppColors.activeHighlight.withValues(alpha: 0.55),
                           ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.history_rounded,
-                              color: AppColors.sunYellow,
+                              color: AppColors.activeHighlight,
                               size: 15,
                             ),
                             const SizedBox(width: 5),
                             Text(
                               'Stand-by ($qtdStandBy)',
-                              style: const TextStyle(
-                                color: AppColors.sunYellow,
+                              style: TextStyle(
+                                color: AppColors.activeHighlight,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
                               ),
@@ -647,18 +914,14 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           if (_processandoCaptura) ...[
-                            const SizedBox(
-                              width: 36,
-                              height: 36,
-                              child: CircularProgressIndicator(
-                                color: AppColors.sunYellow,
-                                strokeWidth: 3,
-                              ),
+                            CircularProgressIndicator(
+                              color: AppColors.activeHighlight,
+                              strokeWidth: 3,
                             ),
                             const SizedBox(height: 14),
-                            const Text(
-                              'Lendo imagem e extraindo dados...',
-                              style: TextStyle(
+                            Text(
+                              _statusProcessamento,
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
@@ -671,10 +934,14 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                               color: Colors.white.withValues(alpha: 0.45),
                             ),
                             const SizedBox(height: 12),
-                            const Text(
-                              'Aponte para fachada, cardápio,\nbilhete ou vitrine',
+                            Text(
+                              _suportaCameraNativaImagePicker
+                                  ? 'Toque no disparador para abrir\na câmera nativa do dispositivo'
+                                  : (_isMacOsDesktop
+                                      ? 'Ambiente macOS: use Galeria/Arquivo,\nos atalhos ou a Inclusão manual'
+                                      : 'Ambiente Web/Desktop: use Galeria/Arquivo,\nos atalhos ou a Inclusão manual'),
                               textAlign: TextAlign.center,
-                              style: TextStyle(
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 16,
                                 fontWeight: FontWeight.w600,
@@ -683,13 +950,29 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Ao descartar, vai para Stand-by recuperável',
+                              '${perfil.label} · ${politicaRede.label} · Stand-by disponível',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.65),
                                 fontSize: 12.5,
                               ),
                             ),
+                            if (_avisoUltimaAnalise != null) ...[
+                              const SizedBox(height: 10),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 24),
+                                child: Text(
+                                  _avisoUltimaAnalise!,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: AppColors.activeHighlight
+                                        .withValues(alpha: 0.9),
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 22),
                             Wrap(
                               spacing: 8,
@@ -773,32 +1056,12 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                     icon: Icons.photo_library_outlined,
                     badgeIcon: Icons.camera_alt_rounded,
                     label: 'Galeria',
-                    onTap: () => _simularCaptura(
-                      origem: 'GALERIA',
-                      categoria: CategoriaItem.atracao,
-                      nome: 'Mirante Mori Tower — Tokyo City View',
-                      subtitulo: 'Print salvo na galeria com vista da Tokyo Tower',
-                      localNome: 'Roppongi Hills Mori Tower',
-                      bairro: 'Minato-ku, Tóquio',
-                      precoJpy: 2000,
-                      precoBrl: 75,
-                      comentario: 'Importado de foto da galeria.',
-                    ),
+                    onTap: () => _capturarComImagePicker(ImageSource.gallery),
                   ),
                   _ActionPulse(
                     hoverZoom: 0.06,
                     pulse: 0.10,
-                    onTap: () => _simularCaptura(
-                      origem: 'CÂMERA',
-                      categoria: CategoriaItem.compras,
-                      nome: 'Loja de Relógios & Câmeras Clássicas',
-                      subtitulo: 'Vitrine fotografada na hora',
-                      localNome: 'Shinjuku West Camera Street',
-                      bairro: 'Nishi-Shinjuku, Tóquio',
-                      precoJpy: 0,
-                      precoBrl: 0,
-                      comentario: 'Foto tirada durante caminhada.',
-                    ),
+                    onTap: _aoTocarDisparadorCamera,
                     child: Container(
                       width: 78,
                       height: 78,
@@ -808,8 +1071,8 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                         border: Border.all(color: Colors.white, width: 3),
                       ),
                       child: Container(
-                        decoration: const BoxDecoration(
-                          color: AppColors.coralAction,
+                        decoration: BoxDecoration(
+                          color: AppColors.activeAction,
                           shape: BoxShape.circle,
                         ),
                         child: const Icon(
@@ -834,9 +1097,6 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     );
   }
 
-  // ===========================================================================
-  // MODO 2: INCLUSÃO MANUAL (com atalho oposto para abrir a Câmera)
-  // ===========================================================================
   Widget _buildManualView() {
     return AnimatedBuilder(
       animation: StaAppState.instance,
@@ -844,8 +1104,9 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
         final moeda = StaAppState.instance.moedaPreferida;
         final roteiros = _listaRoteiros;
         final destino = _roteiroDestino;
-        final maxDias = math.max(destino.dias, 1);
+        final maxDias = math.max(destino?.dias ?? 1, 1);
         if (_diaManual > maxDias) _diaManual = 1;
+        final primary = AppColors.activePrimary;
 
         return Column(
           children: [
@@ -865,9 +1126,9 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                         shape: BoxShape.circle,
                         border: Border.all(color: AppColors.borderSubtle),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.close_rounded,
-                        color: AppColors.tealPrimary,
+                        color: primary,
                         size: 22,
                       ),
                     ),
@@ -896,23 +1157,23 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                         color: AppColors.cardSurface,
                         borderRadius: BorderRadius.circular(999),
                         border: Border.all(
-                          color: AppColors.tealPrimary,
+                          color: primary,
                           width: 1.4,
                         ),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
                             Icons.camera_alt_outlined,
-                            color: AppColors.tealPrimary,
+                            color: primary,
                             size: 18,
                           ),
-                          SizedBox(width: 6),
+                          const SizedBox(width: 6),
                           Text(
                             'Usar câmera',
                             style: TextStyle(
-                              color: AppColors.tealPrimary,
+                              color: primary,
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
                             ),
@@ -973,7 +1234,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                   Icon(
                                     c.icon,
                                     size: 18,
-                                    color: AppColors.tealPrimary,
+                                    color: primary,
                                   ),
                                   const SizedBox(width: 8),
                                   Text(c.label),
@@ -1005,10 +1266,13 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                   (d) => DropdownMenuItem(
                                     value: d,
                                     child: Text(
-                                      StaAppState.instance.formatarEtiquetaDia(
-                                        destino.id,
-                                        d,
-                                      ),
+                                      destino == null
+                                          ? 'Dia $d'
+                                          : StaAppState.instance
+                                              .formatarEtiquetaDia(
+                                              destino.id,
+                                              d,
+                                            ),
                                     ),
                                   ),
                                 )
@@ -1043,8 +1307,6 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
-
-                    // Toggle: Dia inteiro? (mesmo padrão visual dos campos acima)[span_0](start_span)[span_0](end_span)
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -1060,9 +1322,9 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.wb_sunny_outlined,
-                            color: AppColors.tealPrimary,
+                            color: primary,
                             size: 20,
                           ),
                           const SizedBox(width: 10),
@@ -1078,7 +1340,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                           ),
                           Switch.adaptive(
                             value: _diaInteiroManual,
-                            activeTrackColor: AppColors.tealPrimary,
+                            activeTrackColor: primary,
                             onChanged: (val) {
                               HapticFeedback.selectionClick();
                               setState(() {
@@ -1092,7 +1354,6 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                         ],
                       ),
                     ),
-
                     if (!_diaInteiroManual) ...[
                       const SizedBox(height: 10),
                       Row(
@@ -1124,12 +1385,12 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                   ),
                                   decoration: BoxDecoration(
                                     color: sel
-                                        ? AppColors.tealPrimary
+                                        ? primary
                                         : AppColors.cardSurface,
                                     borderRadius: BorderRadius.circular(999),
                                     border: Border.all(
                                       color: sel
-                                          ? AppColors.tealPrimary
+                                          ? primary
                                           : AppColors.borderSubtle,
                                     ),
                                   ),
@@ -1149,7 +1410,6 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                         ],
                       ),
                     ],
-
                     const SizedBox(height: 12),
                     Row(
                       children: [
@@ -1205,10 +1465,10 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               if (r.isFavorito) ...[
-                                const Icon(
+                                Icon(
                                   Icons.star_rounded,
                                   size: 15,
-                                  color: AppColors.sunYellow,
+                                  color: AppColors.activeHighlight,
                                 ),
                                 const SizedBox(width: 4),
                               ],
@@ -1216,7 +1476,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                             ],
                           ),
                           selected: selected,
-                          selectedColor: AppColors.tealPrimary,
+                          selectedColor: primary,
                           labelStyle: TextStyle(
                             color: selected ? Colors.white : AppColors.textDark,
                             fontWeight: FontWeight.w600,
@@ -1269,12 +1529,14 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                       child: Container(
                         height: 52,
                         decoration: BoxDecoration(
-                          color: AppColors.coralAction,
+                          color: AppColors.activeAction,
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: Center(
                           child: Text(
-                            'Incluir em ${destino.titulo}',
+                            destino == null
+                                ? 'Incluir no roteiro'
+                                : 'Incluir em ${destino.titulo}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1297,7 +1559,6 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
   }
 }
 
-/// Máscara para formato 24h (`HH:mm`), impedindo horas > 23 e minutos > 59.
 class _Hora24hInputFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(
@@ -1362,10 +1623,14 @@ class _CardPosCaptura extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final destino = roteiros.firstWhere(
-      (r) => r.id == roteiroDestinoId,
-      orElse: () => roteiros.first,
-    );
+    final destino = roteiros.isEmpty
+        ? null
+        : roteiros.firstWhere(
+            (r) => r.id == roteiroDestinoId,
+            orElse: () => roteiros.first,
+          );
+    final primary = AppColors.activePrimary;
+    final action = AppColors.activeAction;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -1386,17 +1651,17 @@ class _CardPosCaptura extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.auto_awesome_rounded,
-                color: AppColors.tealPrimary,
+                color: primary,
                 size: 18,
               ),
               const SizedBox(width: 6),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Prévia da captura',
                   style: TextStyle(
-                    color: AppColors.tealPrimary,
+                    color: primary,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1412,22 +1677,22 @@ class _CardPosCaptura extends StatelessWidget {
                     vertical: 5,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.coralAction.withValues(alpha: 0.14),
+                    color: action.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(999),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
                         Icons.history_rounded,
                         size: 15,
-                        color: AppColors.coralAction,
+                        color: action,
                       ),
-                      SizedBox(width: 4),
+                      const SizedBox(width: 4),
                       Text(
                         'Stand-by',
                         style: TextStyle(
-                          color: AppColors.coralAction,
+                          color: action,
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
                         ),
@@ -1457,58 +1722,55 @@ class _CardPosCaptura extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: roteiros.map((r) {
-                final sel = r.id == roteiroDestinoId;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: GestureDetector(
-                    onTap: () => onSelecionarRoteiro(r.id),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: sel
-                            ? AppColors.tealPrimary
-                            : AppColors.backgroundCreme,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: sel
-                              ? AppColors.tealPrimary
-                              : AppColors.borderSubtle,
+          if (roteiros.isNotEmpty)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: roteiros.map((r) {
+                  final sel = r.id == roteiroDestinoId;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: GestureDetector(
+                      onTap: () => onSelecionarRoteiro(r.id),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: sel ? primary : AppColors.backgroundCreme,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: sel ? primary : AppColors.borderSubtle,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (r.isFavorito) ...[
+                              Icon(
+                                Icons.star_rounded,
+                                size: 13,
+                                color: AppColors.activeHighlight,
+                              ),
+                              const SizedBox(width: 3),
+                            ],
+                            Text(
+                              r.titulo,
+                              style: TextStyle(
+                                color: sel ? Colors.white : AppColors.textDark,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (r.isFavorito) ...[
-                            const Icon(
-                              Icons.star_rounded,
-                              size: 13,
-                              color: AppColors.sunYellow,
-                            ),
-                            const SizedBox(width: 3),
-                          ],
-                          Text(
-                            r.titulo,
-                            style: TextStyle(
-                              color: sel ? Colors.white : AppColors.textDark,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
-                  ),
-                );
-              }).toList(),
+                  );
+                }).toList(),
+              ),
             ),
-          ),
           const SizedBox(height: 10),
           Row(
             children: [
@@ -1543,14 +1805,16 @@ class _CardPosCaptura extends StatelessWidget {
                   child: Container(
                     height: 44,
                     decoration: BoxDecoration(
-                      color: AppColors.coralAction,
+                      color: action,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Center(
                       child: Text(
-                        destino.isFavorito
-                            ? 'Incluir no favorito'
-                            : 'Incluir em ${destino.titulo}',
+                        destino == null
+                            ? 'Incluir no roteiro'
+                            : (destino.isFavorito
+                                ? 'Incluir no favorito'
+                                : 'Incluir em ${destino.titulo}'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -1617,8 +1881,8 @@ class _CameraSideControl extends StatelessWidget {
                     child: Container(
                       width: 20,
                       height: 20,
-                      decoration: const BoxDecoration(
-                        color: AppColors.sunYellow,
+                      decoration: BoxDecoration(
+                        color: AppColors.activeHighlight,
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
@@ -1673,7 +1937,7 @@ class _PresetChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: AppColors.sunYellow, size: 16),
+            Icon(icon, color: AppColors.activeHighlight, size: 16),
             const SizedBox(width: 6),
             Text(
               label,
