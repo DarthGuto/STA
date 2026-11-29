@@ -1,6 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/state/app_state.dart';
 import 'package:http/http.dart' as http;
@@ -44,12 +44,36 @@ class CapturaIaService {
 
   static final CapturaIaService instance = CapturaIaService._();
 
-  /// URL base da STA.Api. Pode ser sobrescrita ao rodar com:
-  /// flutter run -d chrome --dart-define=STA_API_BASE_URL=http://localhost:5100
-  static const String baseUrlApi = String.fromEnvironment(
+  /// Prioridade máxima: --dart-define=STA_API_BASE_URL=...
+  static const String _staApiBaseUrlDefine = String.fromEnvironment(
     'STA_API_BASE_URL',
-    defaultValue: 'http://localhost:5000',
+    defaultValue: '',
   );
+
+  static final RegExp _guidRegex = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+
+  String resolverBaseUrlApi() {
+    final definida = _staApiBaseUrlDefine.trim();
+    if (definida.isNotEmpty) {
+      return definida.replaceAll(RegExp(r'/+$'), '');
+    }
+
+    final hostBruto = Uri.base.host.trim();
+    final host = hostBruto.isEmpty ? 'localhost' : hostBruto;
+    final esquema = (Uri.base.scheme == 'https') ? 'https' : 'http';
+    final porta = (host == 'localhost' || host == '127.0.0.1') ? 5265 : 8080;
+
+    return '$esquema://$host:$porta';
+  }
+
+  Map<String, String> _headersAuth(String? bearerToken) {
+    if (bearerToken != null && bearerToken.trim().isNotEmpty) {
+      return {'Authorization': 'Bearer ${bearerToken.trim()}'};
+    }
+    return const {};
+  }
 
   Future<ResultadoAnaliseCaptura> analisarImagem({
     required Uint8List bytesImagem,
@@ -63,6 +87,7 @@ class CapturaIaService {
     final perfil = estado.perfilResolucaoCamera;
     final politica = estado.politicaRedeEnvio;
     final moeda = estado.moedaPreferida;
+    final baseUrl = resolverBaseUrlApi();
 
     final tamanhoKb = (bytesImagem.lengthInBytes / 1024).round();
     final resumoPerfil =
@@ -71,138 +96,225 @@ class CapturaIaService {
     String? avisoPolitica;
     if (politica == PoliticaRedeEnvio.apenasWifi) {
       avisoPolitica =
-          'Política "Apenas Wi-Fi" ativa: quando o envio real para a nuvem estiver ligado, capturas em rede celular poderão aguardar Wi-Fi ou envio manual.';
+          'Política "Apenas Wi-Fi" ativa: capturas em rede celular podem exigir Wi-Fi ou envio manual.';
     }
 
-    final mimeLimpo = _resolverMimeType(nomeArquivo, mimeType);
-
-    try {
-      final uri = Uri.parse('$baseUrlApi/api/extracao/print');
-      final request = http.MultipartRequest('POST', uri)
-        ..fields['roteiroId'] = roteiroId
-        ..fields['diaPrevisto'] = diaPrevisto.toString()
-        ..fields['perfilResolucao'] = perfil.name
-        ..fields['moedaPreferida'] = moeda.codigo
-        ..files.add(
-          http.MultipartFile.fromBytes(
-            'imagem',
-            bytesImagem,
-            filename: nomeArquivo.isEmpty ? 'captura.jpg' : nomeArquivo,
-            contentType: _parseMediaType(mimeLimpo),
-          ),
-        );
-
-      if (bearerToken != null && bearerToken.trim().isNotEmpty) {
-        request.headers['Authorization'] = 'Bearer ${bearerToken.trim()}';
-      }
-
-      final streamed = await request.send().timeout(
-            const Duration(seconds: 45),
-          );
-      final body = await streamed.stream.bytesToString();
-
-      if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
-        final decoded = jsonDecode(body);
-        if (decoded is Map<String, dynamic>) {
-          final itensRaw = decoded['itens'];
-          if (itensRaw is List && itensRaw.isNotEmpty) {
-            final primeiro = itensRaw.first;
-            if (primeiro is Map<String, dynamic>) {
-              final nomeExtraido =
-                  (primeiro['nome'] ?? primeiro['Nome'] ?? '').toString().trim();
-              final catExtraida = _mapearCategoriaBackend(
-                (primeiro['categoria'] ?? primeiro['Categoria'] ?? '')
-                    .toString(),
-              );
-              final enderecoExtraido =
-                  (primeiro['endereco'] ?? primeiro['Endereco'] ?? '')
-                      .toString()
-                      .trim();
-              final notasExtraidas =
-                  (primeiro['notas'] ?? primeiro['Notas'] ?? '')
-                      .toString()
-                      .trim();
-              final descExtraida =
-                  (primeiro['descricao'] ?? primeiro['Descricao'] ?? '')
-                      .toString()
-                      .trim();
-              final motivoRevisao =
-                  (primeiro['motivoRevisao'] ?? primeiro['MotivoRevisao'] ?? '')
-                      .toString()
-                      .trim();
-              final valorRaw = primeiro['valorEstimado'] ??
-                  primeiro['ValorEstimado'];
-              final precoNum = valorRaw is num
-                  ? valorRaw.toDouble()
-                  : double.tryParse(valorRaw?.toString() ?? '') ?? 0.0;
-              final moedaExtraida =
-                  (primeiro['moeda'] ?? primeiro['Moeda'] ?? moeda.codigo)
-                      .toString()
-                      .trim();
-
-              final modeloEfetivo =
-                  (decoded['modeloEfetivo'] ?? decoded['ModeloEfetivo'])
-                      ?.toString();
-              final tempoMsRaw = decoded['tempoMs'] ?? decoded['TempoMs'];
-              final tempoMs = tempoMsRaw is num ? tempoMsRaw.toInt() : null;
-
-              final comentarios = <String>[
-                if (notasExtraidas.isNotEmpty) notasExtraidas,
-                if (motivoRevisao.isNotEmpty) 'Revisão: $motivoRevisao',
-                if (avisoPolitica != null) avisoPolitica,
-              ];
-
-              return ResultadoAnaliseCaptura(
-                nome: nomeExtraido.isNotEmpty
-                    ? nomeExtraido
-                    : 'Item extraído da foto',
-                categoria: catExtraida,
-                subtitulo: descExtraida.isNotEmpty
-                    ? descExtraida
-                    : (modeloEfetivo != null
-                        ? 'Extraído via $modeloEfetivo'
-                        : 'Extraído pela STA.Api'),
-                localNome:
-                    nomeExtraido.isNotEmpty ? nomeExtraido : nomeArquivo,
-                bairroOuRegiao: enderecoExtraido.isNotEmpty
-                    ? enderecoExtraido
-                    : 'A confirmar',
-                endereco: enderecoExtraido,
-                precoEstimado: precoNum,
-                moeda: moedaExtraida.isEmpty ? moeda.codigo : moedaExtraida,
-                comentario: comentarios.join(' · '),
-                resumoPerfilAplicado: resumoPerfil,
-                veioDaApi: true,
-                modeloEfetivo: modeloEfetivo,
-                tempoMs: tempoMs,
-                aviso: avisoPolitica,
-              );
-            }
-          }
-        }
-      }
-
-      // Se a API respondeu com 401 (login ainda desativado/pendente) ou erro,
-      // cai suavemente no tratamento local sem bloquear a captura.
-      final detalheErro = streamed.statusCode == 401
-          ? 'Endpoint de extração exigiu autenticação (login será ligado depois); usando prévia local.'
-          : 'STA.Api retornou HTTP ${streamed.statusCode}; usando prévia local.';
-
+    if (!_guidRegex.hasMatch(roteiroId.trim())) {
+      final msgGuid =
+          'Roteiro atual usa ID local ("$roteiroId"); a STA.Api exige um Guid válido em /api/extracao/prints. Usando prévia local.';
       return _fallbackLocal(
         nomeArquivo: nomeArquivo,
         roteiroId: roteiroId,
         perfil: perfil,
         moeda: moeda,
         resumoPerfil: resumoPerfil,
-        aviso: avisoPolitica != null
-            ? '$detalheErro $avisoPolitica'
-            : detalheErro,
+        aviso: avisoPolitica != null ? '$msgGuid $avisoPolitica' : msgGuid,
+      );
+    }
+
+    final mimeLimpo = _resolverMimeType(nomeArquivo, mimeType);
+    final nomeLimpo =
+        nomeArquivo.trim().isEmpty ? 'captura.jpg' : nomeArquivo.trim();
+
+    try {
+      final postUri = Uri.parse('$baseUrl/api/extracao/prints');
+      final request = http.MultipartRequest('POST', postUri)
+        ..fields['roteiroId'] = roteiroId.trim()
+        ..fields['diaPrevisto'] = diaPrevisto.toString()
+        ..fields['perfilResolucao'] = perfil.name
+        ..fields['moedaPreferida'] = moeda.codigo
+        ..headers.addAll(_headersAuth(bearerToken))
+        ..files.add(
+          http.MultipartFile.fromBytes(
+            'arquivos',
+            bytesImagem,
+            filename: nomeLimpo,
+            contentType: _parseMediaType(mimeLimpo),
+          ),
+        );
+
+      final streamed = await request.send().timeout(const Duration(seconds: 30));
+      final body = await streamed.stream.bytesToString();
+
+      if (streamed.statusCode == 401 || streamed.statusCode == 403) {
+        final msgAuth =
+            'STA.Api exigiu autenticação (HTTP ${streamed.statusCode}) em /api/extracao/prints; usando prévia local.';
+        return _fallbackLocal(
+          nomeArquivo: nomeLimpo,
+          roteiroId: roteiroId,
+          perfil: perfil,
+          moeda: moeda,
+          resumoPerfil: resumoPerfil,
+          aviso: avisoPolitica != null ? '$msgAuth $avisoPolitica' : msgAuth,
+        );
+      }
+
+      if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+        final msgHttp =
+            'STA.Api retornou HTTP ${streamed.statusCode} em /api/extracao/prints; usando prévia local.';
+        return _fallbackLocal(
+          nomeArquivo: nomeLimpo,
+          roteiroId: roteiroId,
+          perfil: perfil,
+          moeda: moeda,
+          resumoPerfil: resumoPerfil,
+          aviso: avisoPolitica != null ? '$msgHttp $avisoPolitica' : msgHttp,
+        );
+      }
+
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) {
+        return _fallbackLocal(
+          nomeArquivo: nomeLimpo,
+          roteiroId: roteiroId,
+          perfil: perfil,
+          moeda: moeda,
+          resumoPerfil: resumoPerfil,
+          aviso: 'Resposta inesperada da STA.Api ao enfileirar o print.',
+        );
+      }
+
+      final loteId = (decoded['loteId'] ?? decoded['LoteId'])?.toString();
+      final jobsRaw = decoded['jobs'] ?? decoded['Jobs'];
+      String? primeiroJobId;
+      if (jobsRaw is List && jobsRaw.isNotEmpty && jobsRaw.first is Map) {
+        final firstJob = Map<String, dynamic>.from(jobsRaw.first as Map);
+        primeiroJobId = (firstJob['id'] ?? firstJob['Id'])?.toString();
+      }
+
+      if (loteId == null || loteId.isEmpty) {
+        return _fallbackLocal(
+          nomeArquivo: nomeLimpo,
+          roteiroId: roteiroId,
+          perfil: perfil,
+          moeda: moeda,
+          resumoPerfil: resumoPerfil,
+          aviso: 'STA.Api não retornou loteId após o envio.',
+        );
+      }
+
+      final loteFinal = await _aguardarLoteConcluir(
+        baseUrl: baseUrl,
+        loteId: loteId,
+        bearerToken: bearerToken,
+      );
+
+      if (loteFinal == null) {
+        return _fallbackLocal(
+          nomeArquivo: nomeLimpo,
+          roteiroId: roteiroId,
+          perfil: perfil,
+          moeda: moeda,
+          resumoPerfil: resumoPerfil,
+          aviso:
+              'Lote $loteId ainda em processamento após o tempo limite; usando prévia local.',
+        );
+      }
+
+      final statusLoteJobs = loteFinal['jobs'] ?? loteFinal['Jobs'];
+      if (statusLoteJobs is List && statusLoteJobs.isNotEmpty) {
+        final first = Map<String, dynamic>.from(statusLoteJobs.first as Map);
+        primeiroJobId ??= (first['id'] ?? first['Id'])?.toString();
+      }
+
+      if (primeiroJobId != null && primeiroJobId.isNotEmpty) {
+        final detalhe = await _buscarDetalheJob(
+          baseUrl: baseUrl,
+          jobId: primeiroJobId,
+          bearerToken: bearerToken,
+        );
+
+        if (detalhe != null) {
+          final statusJob =
+              (detalhe['status'] ?? detalhe['Status'] ?? '').toString();
+          final mensagemUsuario =
+              (detalhe['mensagemUsuario'] ?? detalhe['MensagemUsuario'] ?? '')
+                  .toString()
+                  .trim();
+          final modeloEfetivo =
+              (detalhe['modeloEfetivo'] ?? detalhe['ModeloEfetivo'])
+                  ?.toString();
+          final tempoRaw =
+              detalhe['tempoProcessamentoMs'] ?? detalhe['TempoProcessamentoMs'];
+          final tempoMs = tempoRaw is num ? tempoRaw.toInt() : null;
+
+          final itensGeradosRaw =
+              detalhe['itensGerados'] ?? detalhe['ItensGerados'];
+          if (itensGeradosRaw is List && itensGeradosRaw.isNotEmpty) {
+            final primeiroItem =
+                Map<String, dynamic>.from(itensGeradosRaw.first as Map);
+            final nomeExtraido =
+                (primeiroItem['nome'] ?? primeiroItem['Nome'] ?? '')
+                    .toString()
+                    .trim();
+            final catExtraida = _mapearCategoriaBackend(
+              (primeiroItem['categoria'] ?? primeiroItem['Categoria'] ?? '')
+                  .toString(),
+            );
+            final requerRevisao = primeiroItem['requerRevisao'] == true ||
+                primeiroItem['RequerRevisao'] == true;
+            final possivelDuplicata = primeiroItem['possivelDuplicata'] == true ||
+                primeiroItem['PossivelDuplicata'] == true;
+
+            final comentarios = <String>[
+              if (mensagemUsuario.isNotEmpty) mensagemUsuario,
+              if (requerRevisao) 'Requer revisão',
+              if (possivelDuplicata) 'Possível duplicata no roteiro',
+              if (avisoPolitica != null) avisoPolitica,
+            ];
+
+            return ResultadoAnaliseCaptura(
+              nome: nomeExtraido.isNotEmpty
+                  ? nomeExtraido
+                  : 'Item extraído da foto',
+              categoria: catExtraida,
+              subtitulo: modeloEfetivo != null && modeloEfetivo.isNotEmpty
+                  ? 'Extraído via $modeloEfetivo'
+                  : 'Extraído pela STA.Api',
+              localNome: nomeExtraido.isNotEmpty ? nomeExtraido : nomeLimpo,
+              bairroOuRegiao: 'A confirmar',
+              endereco: '',
+              precoEstimado: 0.0,
+              moeda: moeda.codigo,
+              comentario: comentarios.join(' · '),
+              resumoPerfilAplicado: resumoPerfil,
+              veioDaApi: true,
+              modeloEfetivo: modeloEfetivo,
+              tempoMs: tempoMs,
+              aviso: avisoPolitica,
+            );
+          }
+
+          if (statusJob.toLowerCase() == 'falha') {
+            final msgFalha = mensagemUsuario.isNotEmpty
+                ? 'Falha na extração da STA.Api: $mensagemUsuario'
+                : 'Falha na extração da STA.Api; usando prévia local.';
+            return _fallbackLocal(
+              nomeArquivo: nomeLimpo,
+              roteiroId: roteiroId,
+              perfil: perfil,
+              moeda: moeda,
+              resumoPerfil: resumoPerfil,
+              aviso: msgFalha,
+            );
+          }
+        }
+      }
+
+      return _fallbackLocal(
+        nomeArquivo: nomeLimpo,
+        roteiroId: roteiroId,
+        perfil: perfil,
+        moeda: moeda,
+        resumoPerfil: resumoPerfil,
+        aviso:
+            'Job concluído sem itens retornados; revise os campos manualmente.',
       );
     } catch (_) {
       const msgSemApi =
           'STA.Api não alcançável neste momento; usando prévia local para seguir o fluxo.';
       return _fallbackLocal(
-        nomeArquivo: nomeArquivo,
+        nomeArquivo: nomeLimpo,
         roteiroId: roteiroId,
         perfil: perfil,
         moeda: moeda,
@@ -210,6 +322,53 @@ class CapturaIaService {
         aviso: avisoPolitica != null ? '$msgSemApi $avisoPolitica' : msgSemApi,
       );
     }
+  }
+
+  Future?> _aguardarLoteConcluir({
+    required String baseUrl,
+    required String loteId,
+    required String? bearerToken,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/extracao/lotes/$loteId');
+    final headers = _headersAuth(bearerToken);
+
+    for (var tentativa = 0; tentativa < 25; tentativa++) {
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      final resp = await http.get(uri, headers: headers).timeout(
+            const Duration(seconds: 15),
+          );
+      if (resp.statusCode < 200 || resp.statusCode >= 300) continue;
+
+      final decoded = jsonDecode(resp.body);
+      if (decoded is! Map<String, dynamic>) continue;
+
+      final pendentes =
+          (decoded['pendentes'] ?? decoded['Pendentes'] as num?)?.toInt() ?? 0;
+      final processando =
+          (decoded['processando'] ?? decoded['Processando'] as num?)?.toInt() ??
+              0;
+
+      if (pendentes == 0 && processando == 0) {
+        return decoded;
+      }
+    }
+
+    return null;
+  }
+
+  Future?> _buscarDetalheJob({
+    required String baseUrl,
+    required String jobId,
+    required String? bearerToken,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/extracao/jobs/$jobId');
+    final resp = await http
+        .get(uri, headers: _headersAuth(bearerToken))
+        .timeout(const Duration(seconds: 15));
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
+    final decoded = jsonDecode(resp.body);
+    return decoded is Map<String, dynamic> ? decoded : null;
   }
 
   ResultadoAnaliseCaptura _fallbackLocal({

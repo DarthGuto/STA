@@ -8,7 +8,6 @@ using STA.Application.Extracao;
 using STA.Infrastructure.Extracao;
 using STA.Infrastructure.Persistence;
 
-
 var builder = WebApplication.CreateBuilder(args);
 
 var jwtSection = builder.Configuration.GetSection("Jwt");
@@ -36,6 +35,15 @@ builder.Services.AddAuthorization();
 builder.Services.AddHttpClient();
 
 var origensCors = builder.Configuration.GetSection("Cors:OrigensPermitidas").Get<string[]>();
+if (origensCors is null or { Length: 0 })
+{
+    var corsEnv = Environment.GetEnvironmentVariable("STA_CORS_ORIGINS");
+    if (!string.IsNullOrWhiteSpace(corsEnv))
+    {
+        origensCors = corsEnv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+}
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("FrontendCors", policy =>
@@ -46,21 +54,19 @@ builder.Services.AddCors(options =>
                 .AllowAnyHeader()
                 .AllowAnyMethod();
         }
-        else if (builder.Environment.IsDevelopment())
+        else
         {
             policy.AllowAnyOrigin()
                 .AllowAnyHeader()
-                .AllowAnyMethod();
-        }
-        else
-        {
-            policy.AllowAnyHeader()
                 .AllowAnyMethod();
         }
     });
 });
 
 var connectionString = builder.Configuration.GetConnectionString("Default")
+    ?? builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? Environment.GetEnvironmentVariable("ConnectionStrings__Default")
+    ?? Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
     ?? throw new InvalidOperationException("ConnectionStrings:Default não configurada.");
 
 builder.Services.AddDbContext<StaDbContext>(options =>
@@ -157,21 +163,58 @@ builder.Services.AddSingleton<IExtratorDeItem>(sp => sp.GetRequiredService<IExtr
 builder.Services.AddScoped(sp =>
 {
     var extrator = sp.GetRequiredService<IExtratorComMetricas>();
+    var httpClient = sp.GetRequiredService<IHttpClientFactory>().CreateClient("ExtratorHttp");
     var fonte = (Environment.GetEnvironmentVariable("EXTRATOR_PROVIDER") ?? "openrouter")
         .Trim()
         .ToLowerInvariant();
-    var modelo = extrator.NomeModelo;
-    var separador = modelo.IndexOf(':');
-    if (separador >= 0 && modelo[..separador].Equals(fonte, StringComparison.OrdinalIgnoreCase))
-        modelo = modelo[(separador + 1)..];
+
+    var modelosRaw = Environment.GetEnvironmentVariable("EXTRATOR_MODELS")
+        ?? Environment.GetEnvironmentVariable("EXTRATOR_MODEL");
+
+    string[] modelos;
+    if (!string.IsNullOrWhiteSpace(modelosRaw))
+    {
+        modelos = modelosRaw
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+    else
+    {
+        var modelo = extrator.NomeModelo;
+        var separador = modelo.IndexOf(':');
+        if (separador >= 0 && modelo[..separador].Equals(fonte, StringComparison.OrdinalIgnoreCase))
+            modelo = modelo[(separador + 1)..];
+
+        modelos = modelo.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
 
     return new OrquestradorExtratorDeItem(
     [
         new FonteExtracaoConfig
         {
             Nome = fonte,
-            Modelos = [modelo],
-            CriarExtratorParaModelo = _ => extrator
+            Modelos = modelos,
+            CriarExtratorParaModelo = modeloSolicitado =>
+            {
+                if (modelos.Length == 1)
+                    return extrator;
+
+                if (fonte == "gemini")
+                {
+                    var geminiKey = Environment.GetEnvironmentVariable("EXTRATOR_API_KEY")
+                        ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY")!;
+                    return new GeminiExtratorDeItem(httpClient, geminiKey, modeloSolicitado);
+                }
+
+                var apiKey = Environment.GetEnvironmentVariable("EXTRATOR_API_KEY");
+                var baseUrl = Environment.GetEnvironmentVariable("EXTRATOR_BASE_URL")
+                    ?? (fonte == "ollama"
+                        ? "http://localhost:11434/v1/chat/completions"
+                        : "https://openrouter.ai/api/v1/chat/completions");
+
+                return new OpenAiCompatibleExtratorDeItem(httpClient, baseUrl, apiKey, [modeloSolicitado], fonte);
+            }
         }
     ]);
 });
@@ -205,6 +248,16 @@ if (app.Environment.IsDevelopment())
 app.UseCors("FrontendCors");
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.MapGet("/health", (IConfiguration cfg) => Results.Ok(new
+{
+    servico = "STA.Api",
+    status = "ok",
+    runnerUrl = Environment.GetEnvironmentVariable("RUNNER_URL")
+        ?? cfg["Servicos:RunnerUrl"]
+        ?? "http://localhost:5266"
+}));
+
 app.MapSelfArrangeEndpoints();
 app.MapAuthEndpoints();
 app.MapExtracaoEndpoints();

@@ -133,6 +133,9 @@ public static class ExtracaoEndpoints
             if (job.Status == StatusJobExtracao.Processando)
                 return Results.Conflict(new { mensagem = "Este job já está em processamento no momento." });
 
+            if (job.ImagemRemovidaPeloUsuario)
+                return Results.BadRequest(new { mensagem = "A imagem original deste job foi removida pelo usuário." });
+
             var caminhoArquivo = job.CaminhoArquivo;
             if (string.IsNullOrWhiteSpace(caminhoArquivo) || !File.Exists(caminhoArquivo))
                 return Results.BadRequest(new { mensagem = "O arquivo original do print não está mais disponível no disco." });

@@ -47,14 +47,22 @@ public sealed class WorkerExtracaoPrints(
 
         try
         {
-            if (!File.Exists(comando.CaminhoArquivo))
+            var imagemDisponivel = !job.ImagemRemovidaPeloUsuario
+                && !string.IsNullOrWhiteSpace(comando.CaminhoArquivo)
+                && File.Exists(comando.CaminhoArquivo);
+
+            if (!imagemDisponivel)
             {
+                var motivo = job.ImagemRemovidaPeloUsuario
+                    ? $"Imagem removida pelo usuário para JobExtracao {job.Id}."
+                    : $"Arquivo ausente em '{comando.CaminhoArquivo}'.";
+
                 MarcarFalhaAmigavel(
                     job,
                     sw,
                     "Não foi possível localizar o arquivo enviado para processamento.",
                     "ARQUIVO_NAO_ENCONTRADO",
-                    $"Arquivo ausente em '{comando.CaminhoArquivo}'.");
+                    motivo);
                 await db.SaveChangesAsync(ct);
                 return;
             }
@@ -123,6 +131,10 @@ public sealed class WorkerExtracaoPrints(
                     : null;
                 var itemDuplicadoId = duplicata?.ItemId ?? duplicataMesmoPrint?.Id;
 
+                var imagemAindaDisponivel = !job.ImagemRemovidaPeloUsuario
+                    && !string.IsNullOrWhiteSpace(comando.CaminhoArquivo)
+                    && File.Exists(comando.CaminhoArquivo);
+
                 var item = new ItemRoteiro
                 {
                     RoteiroId = comando.RoteiroId,
@@ -142,8 +154,8 @@ public sealed class WorkerExtracaoPrints(
                     FonteExtracao = bench.ModeloEfetivo?.Split(':', 2)[0] ?? "Orquestrador",
                     ModeloEfetivo = bench.ModeloEfetivo,
                     VersaoPrompt = orquestrador.VersaoPromptAtual,
-                    CaminhoImagemOriginal = comando.CaminhoArquivo,
-                    PossuiImagemOriginal = true,
+                    CaminhoImagemOriginal = imagemAindaDisponivel ? comando.CaminhoArquivo : null,
+                    PossuiImagemOriginal = imagemAindaDisponivel,
                     PossivelDuplicata = itemDuplicadoId is not null,
                     ItemDuplicadoReferenciaId = itemDuplicadoId
                 };

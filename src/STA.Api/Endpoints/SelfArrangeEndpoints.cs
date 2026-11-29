@@ -84,8 +84,6 @@ public static class SelfArrangeEndpoints
                 .DefaultIfEmpty(1)
                 .Max();
 
-            var totalDias = Math.Max(1, req.TotalDias ?? maiorDiaExistente);
-
             var datasCandidatas = itensCandidatos
                 .SelectMany(i => new[] { i.DataFixa, i.ValidoDe, i.ValidoAte })
                 .Where(d => d.HasValue)
@@ -93,6 +91,22 @@ public static class SelfArrangeEndpoints
                 .ToList();
 
             DateOnly? dataBase = datasCandidatas.Count > 0 ? datasCandidatas.Min() : null;
+
+            var maiorDiaRelativoData = 1;
+            if (dataBase.HasValue)
+            {
+                var diasPorData = itensCandidatos
+                    .SelectMany(i => new[] { i.DataFixa, i.ValidoAte })
+                    .Where(d => d.HasValue)
+                    .Select(d => d!.Value.DayNumber - dataBase.Value.DayNumber + 1)
+                    .Where(d => d > 0)
+                    .ToList();
+
+                if (diasPorData.Count > 0)
+                    maiorDiaRelativoData = diasPorData.Max();
+            }
+
+            var totalDias = Math.Max(1, req.TotalDias ?? Math.Max(maiorDiaExistente, maiorDiaRelativoData));
 
             var diasBuckets = Enumerable.Range(1, totalDias)
                 .ToDictionary(d => d, _ => new List<ItemRoteiro>());

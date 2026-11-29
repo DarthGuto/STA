@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using STA.Domain.Entities;
+using STA.Infrastructure.Extracao;
 using STA.Infrastructure.Persistence;
 using STA.Application.Extracao;
 
@@ -150,8 +151,13 @@ public static class RoteirosEndpoints
                         Moeda = itemOrigem.Moeda,
                         Notas = itemOrigem.Notas,
                         Descricao = itemOrigem.Descricao,
+                        Confirmado = itemOrigem.Confirmado,
                         Dia = itemOrigem.Dia,
                         Ordem = itemOrigem.Ordem,
+                        TipoAgendamento = itemOrigem.TipoAgendamento,
+                        DataFixa = itemOrigem.DataFixa,
+                        ValidoDe = itemOrigem.ValidoDe,
+                        ValidoAte = itemOrigem.ValidoAte,
                         Latitude = itemOrigem.Latitude,
                         Longitude = itemOrigem.Longitude,
                         UrlMapa = itemOrigem.UrlMapa,
@@ -360,13 +366,12 @@ public static class RoteirosEndpoints
             var enderecoLimpo = string.IsNullOrWhiteSpace(request.Endereco) ? null : request.Endereco.Trim();
             var urlMapaLimpa = string.IsNullOrWhiteSpace(request.UrlMapa) ? null : request.UrlMapa.Trim();
 
-            var nomeNormalizado = nomeLimpo.ToLowerInvariant();
-
-            var itemSimilar = await db.ItensRoteiro
-                .AsNoTracking()
-                .Where(i => i.RoteiroId == roteiroId && i.Nome.ToLower() == nomeNormalizado)
-                .Select(i => new { i.Id, i.Nome })
-                .FirstOrDefaultAsync(ct);
+            var duplicata = await DetectorDuplicataRoteiro.BuscarPossivelDuplicataAsync(
+                db,
+                roteiroId,
+                nomeLimpo,
+                enderecoLimpo,
+                ct);
 
             var item = new ItemRoteiro
             {
@@ -390,15 +395,15 @@ public static class RoteirosEndpoints
                 FonteExtracao = "Manual",
                 PossuiImagemOriginal = false,
                 RequerRevisao = false,
-                PossivelDuplicata = itemSimilar is not null,
-                ItemDuplicadoReferenciaId = itemSimilar?.Id
+                PossivelDuplicata = duplicata is not null,
+                ItemDuplicadoReferenciaId = duplicata?.ItemId
             };
 
             db.ItensRoteiro.Add(item);
             await db.SaveChangesAsync(ct);
 
-            var alertaDuplicata = itemSimilar is not null
-                ? $"Já existe um item parecido ('{itemSimilar.Nome}') neste roteiro. O item foi salvo mesmo assim."
+            var alertaDuplicata = duplicata is not null
+                ? $"Já existe um item parecido ('{duplicata.Nome}') neste roteiro. O item foi salvo mesmo assim."
                 : null;
 
             return Results.Created(

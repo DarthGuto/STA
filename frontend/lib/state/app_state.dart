@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/state/web_storage_helper.dart';
+import 'package:frontend/data/mock_roteiros_data.dart';
+
 
 enum ModoInclusaoPadrao {
   camera(
@@ -306,11 +308,19 @@ class StaAppState extends ChangeNotifier {
 
   void _carregarEstadoPersistido() {
     final raw = lerPersistenciaLocal(_chavePersistencia);
-    if (raw == null || raw.trim().isEmpty) return;
+    if (raw == null || raw.trim().isEmpty) {
+      _roteiros = MockRoteirosData.gerarRoteirosComItens();
+      _salvarEstadoPersistido();
+      return;
+    }
 
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return;
+      if (decoded is! Map<String, dynamic>) {
+        _roteiros = MockRoteirosData.gerarRoteirosComItens();
+        _salvarEstadoPersistido();
+        return;
+      }
 
       final rawRoteiros = decoded['roteiros'];
       if (rawRoteiros is List) {
@@ -318,6 +328,10 @@ class StaAppState extends ChangeNotifier {
           for (final entry in rawRoteiros)
             if (entry is Map<String, dynamic>) roteiroDeJson(entry),
         ];
+      }
+      if (_roteiros.isEmpty) {
+        _roteiros = MockRoteirosData.gerarRoteirosComItens();
+        _salvarEstadoPersistido();
       }
 
       final rawDatas = decoded['datasInicioPorRoteiro'];

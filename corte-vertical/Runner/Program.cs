@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Globalization;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using STA.Application.Extracao;
@@ -168,6 +169,12 @@ if (gabarito is null || gabarito.Itens.Count == 0)
 int skip = 0;
 string? onlyFile = null;
 bool refazer = false;
+var staApiUrl = (Environment.GetEnvironmentVariable("STA_API_URL")
+    ?? Environment.GetEnvironmentVariable("Servicos__StaApiUrl")
+    ?? "http://localhost:5265").TrimEnd('/');
+var runnerUrl = (Environment.GetEnvironmentVariable("RUNNER_URL")
+    ?? Environment.GetEnvironmentVariable("Servicos__RunnerUrl")
+    ?? "http://localhost:5266").TrimEnd('/');
 
 for (int i = 0; i < args.Length; i++)
 {
@@ -177,6 +184,20 @@ for (int i = 0; i < args.Length; i++)
         onlyFile = args[i + 1];
     else if (args[i] == "--refazer")
         refazer = true;
+    else if (args[i] == "--api-url" && i + 1 < args.Length)
+        staApiUrl = args[i + 1].TrimEnd('/');
+}
+
+using var apiClient = new HttpClient { BaseAddress = new Uri($"{staApiUrl}/"), Timeout = TimeSpan.FromSeconds(5) };
+bool staApiDisponivel = false;
+try
+{
+    using var healthResp = await apiClient.GetAsync("health");
+    staApiDisponivel = healthResp.IsSuccessStatusCode;
+}
+catch
+{
+    staApiDisponivel = false;
 }
 
 var dataHoje = DateTime.Now.ToString("yyyy-MM-dd");
@@ -223,7 +244,7 @@ bool cotaDiariaEsgotada = false;
 var estatisticasPorModelo = new Dictionary<string, EstatisticaModeloRodada>(StringComparer.OrdinalIgnoreCase);
 
 Console.WriteLine($"Fontes: {string.Join(" -> ", ordemFontes)} | Prompt: {versaoPrompt} | Delay: {delaySegundos}s | Itens para executar: {itensParaRodar.Count} | Arquivo do dia: {Path.GetFileName(arquivoResultadoHoje)}");
-Console.WriteLine($"Pipeline: {model}");
+Console.WriteLine($"Pipeline: {model} | STA.Api: {staApiUrl} ({(staApiDisponivel ? "online" : "offline/não verificada")}) | Runner: {runnerUrl}");
 Console.WriteLine(new string('-', 70));
 
 foreach (var entrada in itensParaRodar)
