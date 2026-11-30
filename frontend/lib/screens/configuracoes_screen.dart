@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/main.dart';
+import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/state/app_state.dart';
 
 class ConfiguracoesScreen extends StatefulWidget {
@@ -12,6 +13,46 @@ class ConfiguracoesScreen extends StatefulWidget {
 }
 
 class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
+  Future<void> _confirmarSaidaDaConta() async {
+    HapticFeedback.selectionClick();
+
+    final confirmou = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.cardSurface,
+        title: const Text(
+          'Sair da conta?',
+          style: TextStyle(
+            color: AppColors.textDark,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: const Text(
+          'Você precisará entrar novamente para continuar usando sua conta.',
+          style: TextStyle(color: AppColors.textDark),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.activePrimary,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Sair'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || confirmou != true) return;
+
+    StaAuthService.instance.limparSessao();
+    Navigator.of(context).pop();
+  }
   Future<void> _abrirApagarRoteiros() async {
     HapticFeedback.selectionClick();
     final removidos = await Navigator.of(context).push<int>(
@@ -826,6 +867,76 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                           ],
                         ),
                       ),
+                      Text(
+                        'CONTA',
+                        style: TextStyle(
+                          color: primary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      _ConfigPulseButton(
+                        hoverZoom: 0.02,
+                        pulse: 0.03,
+                        onTap: _confirmarSaidaDaConta,
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppColors.cardSurface,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: AppColors.borderSubtle),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: actionColor.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Icon(
+                                  Icons.logout_rounded,
+                                  color: actionColor,
+                                  size: 22,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Sair da conta',
+                                      style: TextStyle(
+                                        color: AppColors.textDark,
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      'Encerra sua sessão neste dispositivo.',
+                                      style: TextStyle(
+                                        color: AppColors.textDark
+                                            .withValues(alpha: 0.70),
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: AppColors.textDark.withValues(alpha: 0.45),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 22),
                     ],
                   ),
                 ),

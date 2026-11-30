@@ -7,8 +7,16 @@ public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbCon
 {
     public DbSet<Usuario> Usuarios => Set<Usuario>();
     public DbSet<Roteiro> Roteiros => Set<Roteiro>();
+
+    // Modelo legado, mantido durante a migração.
     public DbSet<ItemRoteiro> ItensRoteiro => Set<ItemRoteiro>();
     public DbSet<JobExtracao> JobsExtracao => Set<JobExtracao>();
+
+    // Novo modelo: biblioteca pessoal, vínculo com roteiro e análise em lote.
+    public DbSet<ItemSalvo> ItensSalvos => Set<ItemSalvo>();
+    public DbSet<VinculoItemRoteiro> VinculosItensRoteiro => Set<VinculoItemRoteiro>();
+    public DbSet<LoteAnaliseImagem> LotesAnaliseImagem => Set<LoteAnaliseImagem>();
+    public DbSet<JobAnaliseImagem> JobsAnaliseImagem => Set<JobAnaliseImagem>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -47,6 +55,139 @@ public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbCon
             entity.HasIndex(x => x.UsuarioId);
         });
 
+        modelBuilder.Entity<ItemSalvo>(entity =>
+        {
+            entity.ToTable("itens_salvos");
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.Nome).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Categoria).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.CategoriaAlternativa).HasMaxLength(80);
+            entity.Property(x => x.Endereco).HasMaxLength(400);
+            entity.Property(x => x.BairroOuRegiao).HasMaxLength(200);
+            entity.Property(x => x.ValorEstimado).HasPrecision(12, 2);
+            entity.Property(x => x.Moeda).HasMaxLength(10);
+            entity.Property(x => x.Notas).HasMaxLength(1000);
+            entity.Property(x => x.Descricao).HasMaxLength(1000);
+            entity.Property(x => x.UrlMapa).HasMaxLength(1000);
+            entity.Property(x => x.FusoHorarioId).HasMaxLength(100);
+
+            entity.Property(x => x.Compromisso)
+                .HasConversion<string>()
+                .HasMaxLength(40);
+
+            entity.Property(x => x.Requisitos)
+                .HasConversion<int>();
+
+            entity.Property(x => x.TipoAgendamento)
+                .HasConversion<string>()
+                .HasMaxLength(30);
+
+            entity.Property(x => x.CompletudeDados)
+                .HasConversion<string>()
+                .HasMaxLength(30);
+
+            entity.Property(x => x.Origem)
+                .HasConversion<string>()
+                .HasMaxLength(20);
+
+            entity.Property(x => x.MotivoRevisao).HasMaxLength(500);
+            entity.Property(x => x.FonteExtracao).HasMaxLength(80);
+            entity.Property(x => x.ModeloEfetivo).HasMaxLength(160);
+            entity.Property(x => x.VersaoPrompt).HasMaxLength(40);
+            entity.Property(x => x.CamposPendentesJson).HasColumnType("text");
+            entity.Property(x => x.FontesPesquisaJson).HasColumnType("text");
+
+            entity.HasOne(x => x.Usuario)
+                .WithMany(u => u.ItensSalvos)
+                .HasForeignKey(x => x.UsuarioId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(x => x.JobAnaliseImagem)
+                .WithMany(j => j.ItensGerados)
+                .HasForeignKey(x => x.JobAnaliseImagemId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasIndex(x => new { x.UsuarioId, x.Nome });
+            entity.HasIndex(x => new { x.UsuarioId, x.Compromisso });
+            entity.HasIndex(x => new { x.UsuarioId, x.RequerRevisao });
+            entity.HasIndex(x => x.JobAnaliseImagemId);
+        });
+
+        modelBuilder.Entity<VinculoItemRoteiro>(entity =>
+        {
+            entity.ToTable("vinculos_itens_roteiro");
+            entity.HasKey(x => x.Id);
+
+            entity.HasOne(x => x.ItemSalvo)
+                .WithMany(i => i.VinculosRoteiros)
+                .HasForeignKey(x => x.ItemSalvoId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(x => x.Roteiro)
+                .WithMany(r => r.VinculosItensSalvos)
+                .HasForeignKey(x => x.RoteiroId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // Impede adicionar o mesmo item mais de uma vez no mesmo roteiro.
+            entity.HasIndex(x => new { x.RoteiroId, x.ItemSalvoId })
+                .IsUnique();
+
+            entity.HasIndex(x => new { x.RoteiroId, x.Dia, x.Ordem });
+            entity.HasIndex(x => new { x.RoteiroId, x.IncluidoNoPlanoFinal });
+        });
+
+        modelBuilder.Entity<LoteAnaliseImagem>(entity =>
+        {
+            entity.ToTable("lotes_analise_imagem");
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.Status)
+                .HasConversion<string>()
+                .HasMaxLength(30);
+
+            entity.HasOne(x => x.Usuario)
+                .WithMany(u => u.LotesAnaliseImagem)
+                .HasForeignKey(x => x.UsuarioId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(x => new { x.UsuarioId, x.CriadoEm });
+            entity.HasIndex(x => new { x.Status, x.CriadoEm });
+        });
+
+        modelBuilder.Entity<JobAnaliseImagem>(entity =>
+        {
+            entity.ToTable("jobs_analise_imagem");
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.NomeArquivoOriginal)
+                .HasMaxLength(260)
+                .IsRequired();
+
+            entity.Property(x => x.MimeType)
+                .HasMaxLength(100)
+                .IsRequired();
+
+            entity.Property(x => x.CaminhoArquivoTemporario).HasMaxLength(500);
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            entity.Property(x => x.MensagemUsuario).HasMaxLength(500);
+            entity.Property(x => x.CategoriaErroInterno).HasMaxLength(80);
+            entity.Property(x => x.DetalheErroInterno).HasMaxLength(2000);
+            entity.Property(x => x.ModeloEfetivo).HasMaxLength(160);
+
+            entity.HasOne(x => x.LoteAnaliseImagem)
+                .WithMany(l => l.Jobs)
+                .HasForeignKey(x => x.LoteAnaliseImagemId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(x => new { x.LoteAnaliseImagemId, x.OrdemNoLote })
+                .IsUnique();
+
+            entity.HasIndex(x => new { x.Status, x.CriadoEm });
+            entity.HasIndex(x => x.ArquivoTemporarioExpiraEm);
+        });
+
+        // Modelo legado, mantido durante a migração.
         modelBuilder.Entity<ItemRoteiro>(entity =>
         {
             entity.ToTable("itens_roteiro");
@@ -82,14 +223,15 @@ public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbCon
 
             entity.HasIndex(x => new { x.RoteiroId, x.RequerRevisao });
             entity.HasIndex(x => new { x.RoteiroId, x.Nome });
+
             entity.Property(x => x.TipoAgendamento)
                 .HasConversion<string>()
                 .HasMaxLength(20);
 
             entity.HasIndex(x => new { x.RoteiroId, x.Confirmado });
-
         });
 
+        // Job legado, ainda associado diretamente a um roteiro.
         modelBuilder.Entity<JobExtracao>(entity =>
         {
             entity.ToTable("jobs_extracao");

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using STA.Api.Endpoints;
+using STA.Api.Services;
 using STA.Application.Extracao;
 using STA.Infrastructure.Extracao;
 using STA.Infrastructure.Persistence;
@@ -33,6 +34,25 @@ builder.Services
 
 builder.Services.AddAuthorization();
 builder.Services.AddHttpClient();
+
+builder.Services
+    .AddHttpClient<IAnalisadorImagem, AiServiceClient>((serviceProvider, client) =>
+    {
+        var configuration = serviceProvider.GetRequiredService<IConfiguration>();
+        var enderecoAiService = configuration["STA_AI_SERVICE_URL"]
+            ?? "http://localhost:5000";
+
+        if (!Uri.TryCreate(enderecoAiService, UriKind.Absolute, out var enderecoBase)
+            || (enderecoBase.Scheme != Uri.UriSchemeHttp
+                && enderecoBase.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new InvalidOperationException(
+                "STA_AI_SERVICE_URL deve conter um endereço HTTP ou HTTPS válido.");
+        }
+
+        client.BaseAddress = enderecoBase;
+        client.Timeout = TimeSpan.FromMinutes(3);
+    });
 
 var origensCors = builder.Configuration.GetSection("Cors:OrigensPermitidas").Get<string[]>();
 if (origensCors is null or { Length: 0 })

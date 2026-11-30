@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:frontend/main.dart';
+import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/state/app_state.dart';
 import 'package:http/http.dart' as http;
 
@@ -50,10 +51,6 @@ class CapturaIaService {
     defaultValue: '',
   );
 
-  static final RegExp _guidRegex = RegExp(
-    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-  );
-
   String resolverBaseUrlApi() {
     final definida = _staApiBaseUrlDefine.trim();
     if (definida.isNotEmpty) {
@@ -88,6 +85,10 @@ class CapturaIaService {
     final politica = estado.politicaRedeEnvio;
     final moeda = estado.moedaPreferida;
     final baseUrl = resolverBaseUrlApi();
+    final tokenRecebido = bearerToken?.trim() ?? '';
+    final tokenEfetivo = tokenRecebido.isNotEmpty
+        ? tokenRecebido
+        : StaAuthService.instance.accessToken;
 
     final tamanhoKb = (bytesImagem.lengthInBytes / 1024).round();
     final resumoPerfil =
@@ -99,16 +100,15 @@ class CapturaIaService {
           'Política "Apenas Wi-Fi" ativa: capturas em rede celular podem exigir Wi-Fi ou envio manual.';
     }
 
-    if (!_guidRegex.hasMatch(roteiroId.trim())) {
-      final msgGuid =
-          'Roteiro atual usa ID local ("$roteiroId"); a STA.Api exige um Guid válido em /api/extracao/prints. Usando prévia local.';
+    if (tokenEfetivo == null || tokenEfetivo.isEmpty) {
+      const msgAuth = 'Sua sessão expirou. Entre novamente para enviar a imagem.';
       return _fallbackLocal(
         nomeArquivo: nomeArquivo,
         roteiroId: roteiroId,
         perfil: perfil,
         moeda: moeda,
         resumoPerfil: resumoPerfil,
-        aviso: avisoPolitica != null ? '$msgGuid $avisoPolitica' : msgGuid,
+        aviso: avisoPolitica != null ? '$msgAuth $avisoPolitica' : msgAuth,
       );
     }
 
@@ -119,11 +119,9 @@ class CapturaIaService {
     try {
       final postUri = Uri.parse('$baseUrl/api/extracao/prints');
       final request = http.MultipartRequest('POST', postUri)
-        ..fields['roteiroId'] = roteiroId.trim()
-        ..fields['diaPrevisto'] = diaPrevisto.toString()
         ..fields['perfilResolucao'] = perfil.name
         ..fields['moedaPreferida'] = moeda.codigo
-        ..headers.addAll(_headersAuth(bearerToken))
+        ..headers.addAll(_headersAuth(tokenEfetivo))
         ..files.add(
           http.MultipartFile.fromBytes(
             'arquivos',
@@ -196,7 +194,7 @@ class CapturaIaService {
       final loteFinal = await _aguardarLoteConcluir(
         baseUrl: baseUrl,
         loteId: loteId,
-        bearerToken: bearerToken,
+        bearerToken: tokenEfetivo,
       );
 
       if (loteFinal == null) {
@@ -221,7 +219,7 @@ class CapturaIaService {
         final detalhe = await _buscarDetalheJob(
           baseUrl: baseUrl,
           jobId: primeiroJobId,
-          bearerToken: bearerToken,
+          bearerToken: tokenEfetivo,
         );
 
         if (detalhe != null) {
@@ -251,6 +249,16 @@ class CapturaIaService {
               (primeiroItem['categoria'] ?? primeiroItem['Categoria'] ?? '')
                   .toString(),
             );
+            final enderecoExtraido =
+                (primeiroItem['endereco'] ?? primeiroItem['Endereco'] ?? '')
+                    .toString()
+                    .trim();
+            final valorRaw =
+                primeiroItem['valorEstimado'] ?? primeiroItem['ValorEstimado'];
+            final precoExtraido = valorRaw is num ? valorRaw.toDouble() : 0.0;
+            final moedaExtraida =
+                (primeiroItem['moeda'] ?? primeiroItem['Moeda'] ?? moeda.codigo)
+                    .toString();
             final requerRevisao = primeiroItem['requerRevisao'] == true ||
                 primeiroItem['RequerRevisao'] == true;
             final possivelDuplicata = primeiroItem['possivelDuplicata'] == true ||
@@ -273,9 +281,9 @@ class CapturaIaService {
                   : 'Extraído pela STA.Api',
               localNome: nomeExtraido.isNotEmpty ? nomeExtraido : nomeLimpo,
               bairroOuRegiao: 'A confirmar',
-              endereco: '',
-              precoEstimado: 0.0,
-              moeda: moeda.codigo,
+              endereco: enderecoExtraido,
+              precoEstimado: precoExtraido,
+              moeda: moedaExtraida,
               comentario: comentarios.join(' · '),
               resumoPerfilAplicado: resumoPerfil,
               veioDaApi: true,
@@ -324,7 +332,7 @@ class CapturaIaService {
     }
   }
 
-  Future?> _aguardarLoteConcluir({
+  Future<Map<String, dynamic>?> _aguardarLoteConcluir({
     required String baseUrl,
     required String loteId,
     required String? bearerToken,
@@ -332,21 +340,29 @@ class CapturaIaService {
     final uri = Uri.parse('$baseUrl/api/extracao/lotes/$loteId');
     final headers = _headersAuth(bearerToken);
 
-    for (var tentativa = 0; tentativa < 25; tentativa++) {
-      await Future<void>.delayed(const Duration(milliseconds: 1200));
-      final resp = await http.get(uri, headers: headers).timeout(
-            const Duration(seconds: 15),
-          );
+    for (var tentativa = 0; tentativa < 105; tentativa++) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+
+      http.Response resp;
+      try {
+        resp = await http.get(uri, headers: headers).timeout(
+              const Duration(seconds: 8),
+            );
+      } on TimeoutException {
+        continue;
+      } on http.ClientException {
+        continue;
+      }
+
       if (resp.statusCode < 200 || resp.statusCode >= 300) continue;
 
       final decoded = jsonDecode(resp.body);
       if (decoded is! Map<String, dynamic>) continue;
 
-      final pendentes =
-          (decoded['pendentes'] ?? decoded['Pendentes'] as num?)?.toInt() ?? 0;
-      final processando =
-          (decoded['processando'] ?? decoded['Processando'] as num?)?.toInt() ??
-              0;
+      final pendentesRaw = decoded['pendentes'] ?? decoded['Pendentes'];
+      final processandoRaw = decoded['processando'] ?? decoded['Processando'];
+      final pendentes = pendentesRaw is num ? pendentesRaw.toInt() : 0;
+      final processando = processandoRaw is num ? processandoRaw.toInt() : 0;
 
       if (pendentes == 0 && processando == 0) {
         return decoded;
@@ -356,7 +372,7 @@ class CapturaIaService {
     return null;
   }
 
-  Future?> _buscarDetalheJob({
+  Future<Map<String, dynamic>?> _buscarDetalheJob({
     required String baseUrl,
     required String jobId,
     required String? bearerToken,

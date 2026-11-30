@@ -16,7 +16,7 @@ public sealed class WorkerExtracaoPrints(
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation("Worker de extração de prints iniciado.");
+        logger.LogInformation("Worker de análise de imagens iniciado.");
 
         await foreach (var comando in fila.LerTodosAsync(stoppingToken))
         {
@@ -24,233 +24,407 @@ public sealed class WorkerExtracaoPrints(
         }
     }
 
-    private async Task ProcessarJobAsync(ComandoExtracaoPrint comando, CancellationToken ct)
+    private async Task ProcessarJobAsync(
+        ComandoExtracaoPrint comando,
+        CancellationToken ct)
     {
         using var scope = scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<StaDbContext>();
-        var orquestrador = scope.ServiceProvider.GetRequiredService<OrquestradorExtratorDeItem>();
 
-        var job = await db.JobsExtracao
-            .FirstOrDefaultAsync(j => j.Id == comando.JobId, ct);
+        var db = scope.ServiceProvider.GetRequiredService<StaDbContext>();
+        var analisador = scope.ServiceProvider.GetRequiredService<IAnalisadorImagem>();
+
+        var job = await db.JobsAnaliseImagem
+            .Include(item => item.LoteAnaliseImagem)
+            .Include(item => item.ItensGerados)
+            .FirstOrDefaultAsync(
+                item => item.Id == comando.JobId
+                    && item.LoteAnaliseImagemId == comando.LoteId,
+                ct);
 
         if (job is null)
         {
-            logger.LogWarning("JobExtracao {JobId} não encontrado no banco.", comando.JobId);
+            logger.LogWarning(
+                "Job de análise {JobId} do lote {LoteId} não encontrado.",
+                comando.JobId,
+                comando.LoteId);
             return;
         }
 
-        var sw = Stopwatch.StartNew();
+        var lote = job.LoteAnaliseImagem;
+        var cronometro = Stopwatch.StartNew();
+
         job.Status = StatusJobExtracao.Processando;
         job.IniciadoEm = DateTimeOffset.UtcNow;
-        job.MensagemUsuario = "Processando print...";
+        job.ConcluidoEm = null;
+        job.MensagemUsuario = "Analisando imagem...";
+        lote.Status = StatusLoteAnalise.Processando;
+        lote.IniciadoEm ??= DateTimeOffset.UtcNow;
+
         await db.SaveChangesAsync(ct);
 
         try
         {
-            var imagemDisponivel = !job.ImagemRemovidaPeloUsuario
-                && !string.IsNullOrWhiteSpace(comando.CaminhoArquivo)
-                && File.Exists(comando.CaminhoArquivo);
+            var caminhoTemporario = job.CaminhoArquivoTemporario;
 
-            if (!imagemDisponivel)
+            if (string.IsNullOrWhiteSpace(caminhoTemporario)
+                || !File.Exists(caminhoTemporario))
             {
-                var motivo = job.ImagemRemovidaPeloUsuario
-                    ? $"Imagem removida pelo usuário para JobExtracao {job.Id}."
-                    : $"Arquivo ausente em '{comando.CaminhoArquivo}'.";
-
-                MarcarFalhaAmigavel(
+                MarcarFalha(
                     job,
-                    sw,
-                    "Não foi possível localizar o arquivo enviado para processamento.",
-                    "ARQUIVO_NAO_ENCONTRADO",
-                    motivo);
+                    cronometro,
+                    "Não foi possível localizar a cópia temporária da imagem. Envie a imagem novamente.",
+                    "ARQUIVO_TEMPORARIO_NAO_ENCONTRADO",
+                    "O caminho temporário do job está vazio ou o arquivo não existe.");
+
                 await db.SaveChangesAsync(ct);
+                await AtualizarStatusLoteAsync(db, lote.Id, ct);
                 return;
             }
 
-            var bytes = await File.ReadAllBytesAsync(comando.CaminhoArquivo, ct);
-            var bench = await orquestrador.ExtrairComMetricasAsync(bytes, comando.MimeType, ct);
+            var bytes = await File.ReadAllBytesAsync(caminhoTemporario, ct);
+            var resultado = await analisador.AnalisarImagemAsync(
+                bytes,
+                job.MimeType,
+                ct);
 
-            sw.Stop();
-            job.TempoProcessamentoMs = sw.ElapsedMilliseconds;
-            job.ModeloEfetivo = bench.ModeloEfetivo;
+            cronometro.Stop();
 
-            var itensExtraidos = bench.Resultado.Value;
-            if (!bench.Resultado.IsSuccess || itensExtraidos is null)
+            job.TempoProcessamentoMs = cronometro.ElapsedMilliseconds;
+            job.ModeloEfetivo = resultado.ModeloEfetivo;
+            job.InputTokens = resultado.InputTokens;
+            job.OutputTokens = resultado.OutputTokens;
+
+            if (!resultado.Sucesso)
             {
-                var detalheErro = bench.Resultado.Error ?? "Falha reportada pelo orquestrador de extração.";
-                var categoriaErro = detalheErro.Contains("COTA_DIARIA", StringComparison.OrdinalIgnoreCase)
-                    ? "COTA_DIARIA"
-                    : "FALHA_EXTRACAO";
-                MarcarFalhaAmigavel(
+                MarcarFalha(
                     job,
-                    sw,
-                    "Não foi possível ler os dados deste print agora. Tente novamente mais tarde.",
-                    categoriaErro,
-                    detalheErro);
+                    cronometro,
+                    resultado.Mensagem
+                        ?? "Não foi possível analisar esta imagem agora. Tente novamente mais tarde.",
+                    resultado.CodigoErro ?? "FALHA_ANALISE",
+                    resultado.CodigoErro ?? "O serviço de análise informou uma falha.");
+
                 await db.SaveChangesAsync(ct);
+                await AtualizarStatusLoteAsync(db, lote.Id, ct);
                 return;
             }
 
-            var destinoRoteiro = await db.Roteiros
+            var idsItensAnteriores = job.ItensGerados
+                .Select(item => item.Id)
+                .ToArray();
+
+            var itensComReferenciaAntiga = idsItensAnteriores.Length == 0
+                ? []
+                : await db.ItensSalvos
+                    .Where(item =>
+                        item.UsuarioId == lote.UsuarioId
+                        && item.ItemDuplicadoReferenciaId.HasValue
+                        && idsItensAnteriores.Contains(item.ItemDuplicadoReferenciaId.Value))
+                    .ToListAsync(ct);
+
+            foreach (var itemReferenciando in itensComReferenciaAntiga)
+            {
+                itemReferenciando.ItemDuplicadoReferenciaId = null;
+                itemReferenciando.PossivelDuplicata = false;
+                itemReferenciando.AtualizadoEm = DateTimeOffset.UtcNow;
+            }
+
+            var itensAnteriores = job.ItensGerados.ToList();
+            if (itensAnteriores.Count > 0)
+            {
+                db.ItensSalvos.RemoveRange(itensAnteriores);
+            }
+
+            var itensExistentes = await db.ItensSalvos
                 .AsNoTracking()
-                .Where(r => r.Id == comando.RoteiroId)
-                .Select(r => r.Destino)
-                .FirstOrDefaultAsync(ct);
+                .Where(item =>
+                    item.UsuarioId == lote.UsuarioId
+                    && !idsItensAnteriores.Contains(item.Id))
+                .Select(item => new ReferenciaItemSalvo(
+                    item.Id,
+                    item.Nome,
+                    item.Endereco))
+                .ToListAsync(ct);
 
-            var itensCriados = new List<ItemRoteiro>();
+            var itensCriados = new List<ItemSalvo>();
 
-            foreach (var extraido in itensExtraidos)
+            foreach (var extraido in resultado.Itens)
             {
                 var nomeLimpo = string.IsNullOrWhiteSpace(extraido.Nome)
                     ? "Item sem nome identificado"
                     : extraido.Nome.Trim();
 
-                var categoriaLimpa = extraido.Categoria.ToString();
-
-                var requerRevisao = extraido.RequerRevisao
+                var enderecoLimpo = LimparTexto(extraido.Endereco);
+                var precisaRevisao = extraido.RequerRevisao
                     || string.IsNullOrWhiteSpace(extraido.Nome);
 
-                var motivoRevisao = !string.IsNullOrWhiteSpace(extraido.MotivoRevisao)
-                    ? extraido.MotivoRevisao.Trim()
-                    : (requerRevisao ? "Valide os dados extraídos do print antes de fixar no roteiro." : null);
+                var motivoRevisao = LimparTexto(extraido.MotivoRevisao);
+                if (precisaRevisao && motivoRevisao is null)
+                {
+                    motivoRevisao = "Confira os dados identificados antes de usar este item.";
+                }
 
-                var enderecoLimpo = string.IsNullOrWhiteSpace(extraido.Endereco)
-                    ? null
-                    : extraido.Endereco.Trim();
+                var duplicataExistente = itensExistentes.FirstOrDefault(item =>
+                    ValoresNormalizadosIguais(item.Nome, nomeLimpo)
+                    || ValoresNormalizadosIguais(item.Endereco, enderecoLimpo));
 
-                var duplicata = await DetectorDuplicataRoteiro.BuscarPossivelDuplicataAsync(
-                    db,
-                    comando.RoteiroId,
-                    nomeLimpo,
-                    enderecoLimpo,
-                    ct);
-                var duplicataMesmoPrint = duplicata is null
+                var duplicataNesteJob = duplicataExistente is null
                     ? itensCriados.FirstOrDefault(item =>
                         ValoresNormalizadosIguais(item.Nome, nomeLimpo)
                         || ValoresNormalizadosIguais(item.Endereco, enderecoLimpo))
                     : null;
-                var itemDuplicadoId = duplicata?.ItemId ?? duplicataMesmoPrint?.Id;
 
-                var imagemAindaDisponivel = !job.ImagemRemovidaPeloUsuario
-                    && !string.IsNullOrWhiteSpace(comando.CaminhoArquivo)
-                    && File.Exists(comando.CaminhoArquivo);
+                var referenciaDuplicataId = duplicataExistente?.Id
+                    ?? duplicataNesteJob?.Id;
 
-                var item = new ItemRoteiro
+                var itemSalvo = new ItemSalvo
                 {
-                    RoteiroId = comando.RoteiroId,
-                    JobExtracaoId = job.Id,
+                    UsuarioId = lote.UsuarioId,
+                    JobAnaliseImagemId = job.Id,
                     Nome = nomeLimpo,
-                    Categoria = categoriaLimpa,
+                    Categoria = extraido.Categoria.ToString(),
                     CategoriaAlternativa = extraido.CategoriaAlternativa?.ToString(),
                     Endereco = enderecoLimpo,
-                    UrlMapa = GerarUrlMapa(nomeLimpo, enderecoLimpo, destinoRoteiro),
                     ValorEstimado = extraido.ValorEstimado,
-                    Moeda = string.IsNullOrWhiteSpace(extraido.Moeda) ? null : extraido.Moeda.Trim().ToUpperInvariant(),
-                    Notas = string.IsNullOrWhiteSpace(extraido.Notas) ? null : extraido.Notas.Trim(),
-                    Descricao = string.IsNullOrWhiteSpace(extraido.Descricao) ? null : extraido.Descricao.Trim(),
-                    RequerRevisao = requerRevisao,
-                    MotivoRevisao = motivoRevisao,
+                    Moeda = string.IsNullOrWhiteSpace(extraido.Moeda)
+                        ? null
+                        : extraido.Moeda.Trim().ToUpperInvariant(),
+                    Notas = LimitarTexto(extraido.Notas, 1000),
+                    Descricao = LimitarTexto(extraido.Descricao, 1000),
+                    RequerRevisao = precisaRevisao,
+                    MotivoRevisao = LimitarTexto(motivoRevisao, 500),
+                    CompletudeDados = precisaRevisao
+                        ? CompletudeDadosItem.Parcial
+                        : CompletudeDadosItem.Completo,
                     Origem = OrigemItemRoteiro.Print,
-                    FonteExtracao = bench.ModeloEfetivo?.Split(':', 2)[0] ?? "Orquestrador",
-                    ModeloEfetivo = bench.ModeloEfetivo,
-                    VersaoPrompt = orquestrador.VersaoPromptAtual,
-                    CaminhoImagemOriginal = imagemAindaDisponivel ? comando.CaminhoArquivo : null,
-                    PossuiImagemOriginal = imagemAindaDisponivel,
-                    PossivelDuplicata = itemDuplicadoId is not null,
-                    ItemDuplicadoReferenciaId = itemDuplicadoId
+                    FonteExtracao = "STA.AiService",
+                    ModeloEfetivo = LimitarTexto(resultado.ModeloEfetivo, 160),
+                    VersaoPrompt = LimitarTexto(resultado.VersaoPrompt, 40),
+                    UrlMapa = GerarUrlMapa(nomeLimpo, enderecoLimpo),
+                    PossivelDuplicata = referenciaDuplicataId.HasValue,
+                    ItemDuplicadoReferenciaId = referenciaDuplicataId
                 };
 
-                itensCriados.Add(item);
+                itensCriados.Add(itemSalvo);
             }
 
-            db.ItensRoteiro.AddRange(itensCriados);
+            db.ItensSalvos.AddRange(itensCriados);
 
             job.Status = StatusJobExtracao.Concluido;
             job.ConcluidoEm = DateTimeOffset.UtcNow;
-            job.ItensExtraidosCount = itensCriados.Count;
-            job.ItensRequerendoRevisaoCount = itensCriados.Count(x => x.RequerRevisao);
             job.MensagemUsuario = itensCriados.Count == 0
-                ? "Print processado, mas nenhum item de roteiro foi identificado."
-                : $"Print processado: {itensCriados.Count} item(ns) adicionado(s) ({job.ItensRequerendoRevisaoCount} com revisão pendente).";
+                ? "Imagem analisada, mas nenhum item foi identificado."
+                : $"Análise concluída: {itensCriados.Count} item(ns) salvo(s) como sugestão.";
+
+            job.CaminhoArquivoTemporario = null;
+            job.ArquivoTemporarioExpiraEm = null;
+            job.CategoriaErroInterno = null;
+            job.DetalheErroInterno = null;
 
             await db.SaveChangesAsync(ct);
+
+            TentarApagarArquivo(caminhoTemporario);
+            await AtualizarStatusLoteAsync(db, lote.Id, ct);
+
+            logger.LogInformation(
+                "Job {JobId} concluído. Itens globais criados: {Quantidade}.",
+                job.Id,
+                itensCriados.Count);
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            logger.LogError(ex, "Erro inesperado ao processar JobExtracao {JobId}", job.Id);
-            MarcarFalhaAmigavel(
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(
+                exception,
+                "Erro ao processar o job de análise {JobId}.",
+                job.Id);
+
+            foreach (var entrada in db.ChangeTracker
+                .Entries<ItemSalvo>()
+                .Where(entrada => entrada.State == EntityState.Added)
+                .ToList())
+            {
+                entrada.State = EntityState.Detached;
+            }
+
+            MarcarFalha(
                 job,
-                sw,
-                "Ocorreu um problema ao processar este print. Ele ficará registrado para nova tentativa.",
+                cronometro,
+                "Ocorreu um problema ao analisar esta imagem. Ela ficará disponível para nova tentativa.",
                 "EXCECAO_INTERNA",
-                ex.Message);
+                exception.Message);
+
             await db.SaveChangesAsync(ct);
+            await AtualizarStatusLoteAsync(db, lote.Id, ct);
         }
     }
 
-    private static string? GerarUrlMapa(string nome, string? endereco, string? destinoRoteiro)
+    private static async Task AtualizarStatusLoteAsync(
+        StaDbContext db,
+        Guid loteId,
+        CancellationToken ct)
+    {
+        var lote = await db.LotesAnaliseImagem
+            .FirstOrDefaultAsync(item => item.Id == loteId, ct);
+
+        if (lote is null)
+        {
+            return;
+        }
+
+        var statusJobs = await db.JobsAnaliseImagem
+            .Where(job => job.LoteAnaliseImagemId == loteId)
+            .Select(job => job.Status)
+            .ToListAsync(ct);
+
+        lote.JobsConcluidos = statusJobs.Count(
+            status => status == StatusJobExtracao.Concluido);
+
+        lote.JobsComFalha = statusJobs.Count(
+            status => status == StatusJobExtracao.Falha);
+
+        var temPendente = statusJobs.Any(
+            status => status == StatusJobExtracao.Pendente);
+
+        var temProcessando = statusJobs.Any(
+            status => status == StatusJobExtracao.Processando);
+
+        if (temPendente || temProcessando)
+        {
+            lote.Status = temProcessando
+                ? StatusLoteAnalise.Processando
+                : StatusLoteAnalise.Pendente;
+            lote.ConcluidoEm = null;
+        }
+        else if (lote.JobsComFalha == statusJobs.Count)
+        {
+            lote.Status = StatusLoteAnalise.Falha;
+            lote.ConcluidoEm = DateTimeOffset.UtcNow;
+        }
+        else if (lote.JobsComFalha > 0)
+        {
+            lote.Status = StatusLoteAnalise.ConcluidoComFalhas;
+            lote.ConcluidoEm = DateTimeOffset.UtcNow;
+        }
+        else
+        {
+            lote.Status = StatusLoteAnalise.Concluido;
+            lote.ConcluidoEm = DateTimeOffset.UtcNow;
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static void MarcarFalha(
+        JobAnaliseImagem job,
+        Stopwatch cronometro,
+        string mensagemUsuario,
+        string categoriaErro,
+        string detalheInterno)
+    {
+        cronometro.Stop();
+
+        job.TempoProcessamentoMs = cronometro.ElapsedMilliseconds;
+        job.Status = StatusJobExtracao.Falha;
+        job.ConcluidoEm = DateTimeOffset.UtcNow;
+        job.MensagemUsuario = mensagemUsuario;
+        job.CategoriaErroInterno = LimitarTexto(categoriaErro, 80);
+        job.DetalheErroInterno = LimitarTexto(detalheInterno, 2000);
+    }
+
+    private static string? GerarUrlMapa(string nome, string? endereco)
     {
         var partes = new List<string>();
 
         if (!string.IsNullOrWhiteSpace(nome)
-            && !string.Equals(nome.Trim(), "Item sem nome identificado", StringComparison.OrdinalIgnoreCase))
+            && !string.Equals(
+                nome.Trim(),
+                "Item sem nome identificado",
+                StringComparison.OrdinalIgnoreCase))
         {
             partes.Add(nome.Trim());
         }
 
         if (!string.IsNullOrWhiteSpace(endereco))
-            partes.Add(endereco.Trim());
-
-        if (!string.IsNullOrWhiteSpace(destinoRoteiro)
-            && (endereco is null || !endereco.Contains(destinoRoteiro.Trim(), StringComparison.OrdinalIgnoreCase)))
         {
-            partes.Add(destinoRoteiro.Trim());
+            partes.Add(endereco.Trim());
         }
 
         if (partes.Count == 0)
+        {
             return null;
+        }
 
         var consulta = string.Join(", ", partes);
         return $"https://www.google.com/maps/search/?api=1&query={Uri.EscapeDataString(consulta)}";
     }
 
-    private static void MarcarFalhaAmigavel(
-        JobExtracao job,
-        Stopwatch sw,
-        string mensagemUsuario,
-        string categoriaErro,
-        string detalheInterno)
+    private static string? LimparTexto(string? valor) =>
+        string.IsNullOrWhiteSpace(valor) ? null : valor.Trim();
+
+    private static string? LimitarTexto(string? valor, int tamanhoMaximo)
     {
-        sw.Stop();
-        job.TempoProcessamentoMs = sw.ElapsedMilliseconds;
-        job.Status = StatusJobExtracao.Falha;
-        job.ConcluidoEm = DateTimeOffset.UtcNow;
-        job.MensagemUsuario = mensagemUsuario;
-        job.CategoriaErroInterno = categoriaErro;
-        job.DetalheErroInterno = detalheInterno.Length > 2000
-            ? detalheInterno[..2000]
-            : detalheInterno;
+        var texto = LimparTexto(valor);
+
+        if (texto is null || texto.Length <= tamanhoMaximo)
+        {
+            return texto;
+        }
+
+        return texto[..tamanhoMaximo];
     }
 
-    private static bool ValoresNormalizadosIguais(string? primeiro, string? segundo)
+    private static bool ValoresNormalizadosIguais(
+        string? primeiro,
+        string? segundo)
     {
-        var primeiroNormalizado = NormalizarValorDuplicata(primeiro);
-        var segundoNormalizado = NormalizarValorDuplicata(segundo);
+        var primeiroNormalizado = NormalizarValor(primeiro);
+        var segundoNormalizado = NormalizarValor(segundo);
+
         return primeiroNormalizado is not null
             && segundoNormalizado is not null
             && primeiroNormalizado == segundoNormalizado;
     }
 
-    private static string? NormalizarValorDuplicata(string? valor)
+    private static string? NormalizarValor(string? valor)
     {
         if (string.IsNullOrWhiteSpace(valor))
+        {
             return null;
+        }
 
         var partes = valor
             .Trim()
             .ToLowerInvariant()
-            .Split([' ', '\t', '\r', '\n', ',', ';', '.', '-', '/'], StringSplitOptions.RemoveEmptyEntries);
+            .Split(
+                [' ', '\t', '\r', '\n', ',', ';', '.', '-', '/'],
+                StringSplitOptions.RemoveEmptyEntries);
 
-        return partes.Length == 0 ? null : string.Join(' ', partes);
+        return partes.Length == 0
+            ? null
+            : string.Join(' ', partes);
     }
+
+    private static void TentarApagarArquivo(string caminho)
+    {
+        try
+        {
+            if (File.Exists(caminho))
+            {
+                File.Delete(caminho);
+            }
+        }
+        catch (Exception)
+        {
+            // O prazo de retenção permite que uma rotina posterior tente limpar a cópia.
+        }
+    }
+
+    private sealed record ReferenciaItemSalvo(
+        Guid Id,
+        string Nome,
+        string? Endereco);
 }

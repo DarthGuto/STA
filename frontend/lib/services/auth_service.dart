@@ -1,0 +1,313 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+class StaAuthSession {
+  final String accessToken;
+  final DateTime expiresAt;
+
+  const StaAuthSession({
+    required this.accessToken,
+    required this.expiresAt,
+  });
+}
+
+class StaAuthException implements Exception {
+  final String message;
+
+  const StaAuthException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+class StaAuthService extends ChangeNotifier {
+  StaAuthService._();
+
+  static final StaAuthService instance = StaAuthService._();
+
+  /// Defina a URL da API ao iniciar o Flutter:
+  /// --dart-define=STA_API_BASE_URL=http://localhost:5265
+  static const String _staApiBaseUrlDefine = String.fromEnvironment(
+    'STA_API_BASE_URL',
+    defaultValue: '',
+  );
+
+  static const String _chaveEmailsLembrados = 'sta_login_emails_v1';
+  static const int _maximoEmailsLembrados = 8;
+
+  static final SharedPreferencesAsync _preferencias =
+      SharedPreferencesAsync();
+
+  String? _accessToken;
+  DateTime? _expiresAt;
+  Timer? _timerExpiracao;
+
+  String? get accessToken {
+    final token = _accessToken;
+    final expiracao = _expiresAt;
+
+    if (token == null || expiracao == null) {
+      return null;
+    }
+
+    if (!DateTime.now().toUtc().isBefore(expiracao.toUtc())) {
+      _accessToken = null;
+      _expiresAt = null;
+      _timerExpiracao?.cancel();
+      _timerExpiracao = null;
+      return null;
+    }
+
+    return token;
+  }
+
+  bool get estaAutenticado => accessToken != null;
+
+  Future<List<String>> lerEmailsLembrados() async {
+    try {
+      final emailsSalvos =
+          await _preferencias.getStringList(_chaveEmailsLembrados) ?? [];
+
+      final emailsNormalizados = <String>[];
+      final emailsUnicos = <String>{};
+
+      for (final email in emailsSalvos) {
+        final normalizado = _normalizarEmail(email);
+
+        if (normalizado.isNotEmpty && emailsUnicos.add(normalizado)) {
+          emailsNormalizados.add(normalizado);
+        }
+      }
+
+      return emailsNormalizados.take(_maximoEmailsLembrados).toList();
+    } catch (_) {
+      debugPrint('Não foi possível ler as sugestões locais de e-mail.');
+      return [];
+    }
+  }
+
+  Future<void> removerEmailLembrado(String email) async {
+    final emailNormalizado = _normalizarEmail(email);
+    if (emailNormalizado.isEmpty) return;
+
+    final emails = await lerEmailsLembrados()
+      ..removeWhere(
+        (emailSalvo) => _normalizarEmail(emailSalvo) == emailNormalizado,
+      );
+
+    await _preferencias.setStringList(
+      _chaveEmailsLembrados,
+      emails,
+    );
+  }
+
+  Future<void> limparEmailsLembrados() async {
+    await _preferencias.remove(_chaveEmailsLembrados);
+  }
+
+  Future<StaAuthSession> entrar({
+    required String email,
+    required String senha,
+  }) {
+    return _autenticar(
+      caminho: '/api/auth/login',
+      dados: {
+        'email': _normalizarEmail(email),
+        'senha': senha,
+      },
+    );
+  }
+
+  Future<StaAuthSession> cadastrar({
+    required String nome,
+    required String email,
+    required String senha,
+  }) {
+    return _autenticar(
+      caminho: '/api/auth/registrar',
+      dados: {
+        'nome': nome.trim(),
+        'email': _normalizarEmail(email),
+        'senha': senha,
+      },
+    );
+  }
+
+  void limparSessao() {
+    _timerExpiracao?.cancel();
+    _timerExpiracao = null;
+    _accessToken = null;
+    _expiresAt = null;
+    notifyListeners();
+  }
+
+  Future<StaAuthSession> _autenticar({
+    required String caminho,
+    required Map<String, String> dados,
+  }) async {
+    final uri = Uri.parse('${_resolverBaseUrl()}$caminho');
+
+    http.Response resposta;
+
+    try {
+      resposta = await http
+          .post(
+            uri,
+            headers: const {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode(dados),
+          )
+          .timeout(const Duration(seconds: 20));
+    } on TimeoutException {
+      throw const StaAuthException(
+        'A conexão com a STA.Api demorou demais. Tente novamente.',
+      );
+    } on http.ClientException {
+      throw const StaAuthException(
+        'Não foi possível conectar à STA.Api. Confira o endereço e se o serviço está ativo.',
+      );
+    }
+
+    final respostaJson = _decodificarResposta(resposta.body);
+
+    if (resposta.statusCode < 200 || resposta.statusCode >= 300) {
+      throw StaAuthException(_mensagemErro(respostaJson, resposta.statusCode));
+    }
+
+    final token = (respostaJson['accessToken'] ??
+            respostaJson['AccessToken'])
+        ?.toString()
+        .trim();
+
+    final expiracaoTexto =
+        (respostaJson['expiresAt'] ?? respostaJson['ExpiresAt'])?.toString();
+
+    final expiracao = expiracaoTexto == null
+        ? null
+        : DateTime.tryParse(expiracaoTexto);
+
+    if (token == null || token.isEmpty || expiracao == null) {
+      throw const StaAuthException(
+        'A STA.Api respondeu, mas não retornou um token de sessão válido.',
+      );
+    }
+
+    final sessao = StaAuthSession(
+      accessToken: token,
+      expiresAt: expiracao,
+    );
+
+    _accessToken = sessao.accessToken;
+    _expiresAt = sessao.expiresAt;
+    _agendarExpiracao(sessao.expiresAt);
+    await _lembrarEmail(dados['email']);
+    notifyListeners();
+
+    return sessao;
+  }
+
+  Future<void> _lembrarEmail(String? email) async {
+    final emailNormalizado = _normalizarEmail(email);
+    if (emailNormalizado.isEmpty) return;
+
+    try {
+      final emails = await lerEmailsLembrados()
+        ..removeWhere(
+          (emailSalvo) =>
+              _normalizarEmail(emailSalvo) == emailNormalizado,
+        );
+
+      emails.insert(0, emailNormalizado);
+
+      if (emails.length > _maximoEmailsLembrados) {
+        emails.removeRange(_maximoEmailsLembrados, emails.length);
+      }
+
+      await _preferencias.setStringList(
+        _chaveEmailsLembrados,
+        emails,
+      );
+    } catch (_) {
+      debugPrint('Não foi possível guardar a sugestão local de e-mail.');
+    }
+  }
+
+  String _normalizarEmail(String? email) =>
+      email?.trim().toLowerCase() ?? '';
+
+  void _agendarExpiracao(DateTime expiracao) {
+    _timerExpiracao?.cancel();
+
+    final duracao = expiracao.toUtc().difference(DateTime.now().toUtc());
+
+    _timerExpiracao = Timer(
+      duracao.isNegative ? Duration.zero : duracao,
+      limparSessao,
+    );
+  }
+
+  String _resolverBaseUrl() {
+    final definida = _staApiBaseUrlDefine.trim();
+
+    if (definida.isNotEmpty) {
+      return definida.replaceAll(RegExp(r'/+$'), '');
+    }
+
+    final hostBruto = Uri.base.host.trim();
+    final host = hostBruto.isEmpty ? 'localhost' : hostBruto;
+    final esquema = Uri.base.scheme == 'https' ? 'https' : 'http';
+    final porta =
+        host == 'localhost' || host == '127.0.0.1' ? 5265 : 8080;
+
+    return '$esquema://$host:$porta';
+  }
+
+  Map<String, dynamic> _decodificarResposta(String corpo) {
+    if (corpo.trim().isEmpty) {
+      return const {};
+    }
+
+    try {
+      final decodificado = jsonDecode(corpo);
+
+      if (decodificado is Map<String, dynamic>) {
+        return decodificado;
+      }
+
+      return const {};
+    } on FormatException {
+      return const {};
+    }
+  }
+
+  String _mensagemErro(Map<String, dynamic> resposta, int statusCode) {
+    final mensagem = resposta['mensagem'] ??
+        resposta['Mensagem'] ??
+        resposta['detail'] ??
+        resposta['Detail'];
+
+    if (mensagem is String && mensagem.trim().isNotEmpty) {
+      return mensagem.trim();
+    }
+
+    if (statusCode == 401) {
+      return 'E-mail ou senha incorretos.';
+    }
+
+    if (statusCode == 409) {
+      return 'Já existe uma conta cadastrada com este e-mail.';
+    }
+
+    if (statusCode == 400) {
+      return 'Confira os dados informados e tente novamente.';
+    }
+
+    return 'Não foi possível concluir o acesso à STA.Api (HTTP $statusCode).';
+  }
+}

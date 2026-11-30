@@ -1,3 +1,6 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using STA.Application.Extracao;
 using STA.Domain.Entities;
@@ -7,6 +10,10 @@ namespace STA.Api.Endpoints;
 
 public static class ExtracaoEndpoints
 {
+    private const int MaximoImagensPorLote = 200;
+    private const long TamanhoMaximoImagemBytes = 20 * 1024 * 1024;
+    private const long TamanhoMaximoLoteBytes = 512 * 1024 * 1024;
+
     private static readonly HashSet<string> MimeTypesPermitidos =
     [
         "image/png",
@@ -18,339 +25,507 @@ public static class ExtracaoEndpoints
     public static void MapExtracaoEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/extracao")
-            .WithTags("Extração de Prints")
+            .WithTags("Análise de imagens")
             .RequireAuthorization();
 
         group.MapPost("/prints", async (
             HttpRequest request,
+            ClaimsPrincipal usuario,
             StaDbContext db,
             IFilaExtracaoPrints fila,
             IConfiguration config,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+            {
+                return Results.Unauthorized();
+            }
+
             if (!request.HasFormContentType)
-                return Results.BadRequest(new { mensagem = "Envie os prints em multipart/form-data." });
+            {
+                return Results.BadRequest(new
+                {
+                    mensagem = "Envie as imagens em multipart/form-data."
+                });
+            }
 
-            var form = await request.ReadFormAsync(ct);
+            IFormCollection form;
 
-            if (!Guid.TryParse(form["roteiroId"], out var roteiroId) || roteiroId == Guid.Empty)
-                return Results.BadRequest(new { mensagem = "Informe um roteiroId válido." });
+            try
+            {
+                form = await request.ReadFormAsync(ct);
+            }
+            catch (InvalidDataException)
+            {
+                return Results.BadRequest(new
+                {
+                    mensagem = "Não foi possível ler os arquivos enviados."
+                });
+            }
 
-            var roteiroExiste = await db.Roteiros.AnyAsync(r => r.Id == roteiroId, ct);
-            if (!roteiroExiste)
-                return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
+            var arquivos = form.Files
+                .Where(arquivo => arquivo.Length > 0)
+                .ToList();
 
-            var arquivos = form.Files.Where(f => f.Length > 0).ToList();
             if (arquivos.Count == 0)
-                return Results.BadRequest(new { mensagem = "Selecione ao menos um print para enviar." });
+            {
+                return Results.BadRequest(new
+                {
+                    mensagem = "Selecione ao menos uma imagem para enviar."
+                });
+            }
 
-            var pastaUploads = config["ArmazenamentoPrints:PastaBase"]
-                ?? Path.Combine(AppContext.BaseDirectory, "uploads-prints");
-            var pastaLote = Path.Combine(pastaUploads, roteiroId.ToString());
-            Directory.CreateDirectory(pastaLote);
-
-            var loteId = Guid.NewGuid();
-            var jobsCriados = new List<JobExtracao>();
-            var comandos = new List<ComandoExtracaoPrint>();
+            if (arquivos.Count > MaximoImagensPorLote)
+            {
+                return Results.BadRequest(new
+                {
+                    mensagem = $"Envie no máximo {MaximoImagensPorLote} imagens por lote."
+                });
+            }
 
             foreach (var arquivo in arquivos)
             {
-                var mime = string.IsNullOrWhiteSpace(arquivo.ContentType)
-                    ? "image/png"
-                    : arquivo.ContentType.ToLowerInvariant();
+                var mime = NormalizarMimeType(arquivo.ContentType);
 
                 if (!MimeTypesPermitidos.Contains(mime))
+                {
                     return Results.BadRequest(new
                     {
-                        mensagem = $"Formato não suportado no arquivo '{arquivo.FileName}'. Use PNG, JPG ou WEBP."
+                        mensagem = $"Formato não suportado no arquivo '{Path.GetFileName(arquivo.FileName)}'. Use PNG, JPG ou WEBP."
                     });
-
-                var jobId = Guid.NewGuid();
-                var extensao = Path.GetExtension(arquivo.FileName);
-                if (string.IsNullOrWhiteSpace(extensao))
-                    extensao = mime == "image/jpeg" || mime == "image/jpg" ? ".jpg" : ".png";
-
-                var caminhoFisico = Path.Combine(pastaLote, $"{jobId}{extensao}");
-
-                await using (var stream = new FileStream(caminhoFisico, FileMode.Create))
-                {
-                    await arquivo.CopyToAsync(stream, ct);
                 }
 
-                var job = new JobExtracao
+                if (arquivo.Length > TamanhoMaximoImagemBytes)
                 {
-                    Id = jobId,
-                    LoteId = loteId,
-                    RoteiroId = roteiroId,
-                    NomeArquivoOriginal = arquivo.FileName,
-                    CaminhoArquivo = caminhoFisico,
-                    MimeType = mime,
-                    Status = StatusJobExtracao.Pendente,
-                    MensagemUsuario = "Na fila para processamento."
-                };
-
-                jobsCriados.Add(job);
-                comandos.Add(new ComandoExtracaoPrint(
-                    job.Id,
-                    loteId,
-                    roteiroId,
-                    job.NomeArquivoOriginal,
-                    caminhoFisico,
-                    mime
-                ));
+                    return Results.BadRequest(new
+                    {
+                        mensagem = $"O arquivo '{Path.GetFileName(arquivo.FileName)}' excede o limite de 20 MB."
+                    });
+                }
             }
 
-            db.JobsExtracao.AddRange(jobsCriados);
-            await db.SaveChangesAsync(ct);
+            var pastaUploads = config["ArmazenamentoPrints:PastaBase"]
+                ?? Path.Combine(AppContext.BaseDirectory, "uploads-analise");
 
-            foreach (var comando in comandos)
+            var loteId = Guid.NewGuid();
+            var pastaLote = Path.Combine(
+                pastaUploads,
+                usuarioId.ToString("N"),
+                loteId.ToString("N"));
+
+            Directory.CreateDirectory(pastaLote);
+
+            var lote = new LoteAnaliseImagem
             {
-                await fila.EnfileirarAsync(comando, ct);
+                Id = loteId,
+                UsuarioId = usuarioId,
+                Status = StatusLoteAnalise.Pendente,
+                TotalImagens = arquivos.Count,
+                JobsConcluidos = 0,
+                JobsComFalha = 0
+            };
+
+            var comandos = new List<ComandoExtracaoPrint>(arquivos.Count);
+
+            try
+            {
+                for (var indice = 0; indice < arquivos.Count; indice++)
+                {
+                    var arquivo = arquivos[indice];
+                    var mime = NormalizarMimeType(arquivo.ContentType);
+                    var extensao = ExtensaoParaMimeType(mime);
+                    var jobId = Guid.NewGuid();
+                    var caminhoTemporario = Path.Combine(pastaLote, $"{jobId:N}{extensao}");
+                    var nomeOriginal = Path.GetFileName(arquivo.FileName);
+
+                    if (string.IsNullOrWhiteSpace(nomeOriginal))
+                    {
+                        nomeOriginal = $"imagem-{indice + 1}{extensao}";
+                    }
+
+                    if (nomeOriginal.Length > 260)
+                    {
+                        nomeOriginal = nomeOriginal[^260..];
+                    }
+
+                    await using (var stream = new FileStream(
+                        caminhoTemporario,
+                        FileMode.CreateNew,
+                        FileAccess.Write,
+                        FileShare.None,
+                        bufferSize: 81920,
+                        useAsync: true))
+                    {
+                        await arquivo.CopyToAsync(stream, ct);
+                    }
+
+                    var job = new JobAnaliseImagem
+                    {
+                        Id = jobId,
+                        LoteAnaliseImagemId = loteId,
+                        OrdemNoLote = indice,
+                        NomeArquivoOriginal = nomeOriginal,
+                        MimeType = mime,
+                        CaminhoArquivoTemporario = caminhoTemporario,
+                        ArquivoTemporarioExpiraEm = DateTimeOffset.UtcNow.AddHours(24),
+                        Status = StatusJobExtracao.Pendente,
+                        MensagemUsuario = "Aguardando análise."
+                    };
+
+                    lote.Jobs.Add(job);
+
+                    // O campo de roteiro existe apenas no comando legado da fila.
+                    // O worker novo usará o JobId e o LoteId para buscar o job global.
+                    comandos.Add(new ComandoExtracaoPrint(
+                        jobId,
+                        loteId,
+                        Guid.Empty,
+                        nomeOriginal,
+                        caminhoTemporario,
+                        mime));
+                }
+
+                db.LotesAnaliseImagem.Add(lote);
+                await db.SaveChangesAsync(ct);
+
+                foreach (var comando in comandos)
+                {
+                    await fila.EnfileirarAsync(comando, ct);
+                }
+            }
+            catch
+            {
+                foreach (var comando in comandos)
+                {
+                    TentarApagarArquivo(comando.CaminhoArquivo);
+                }
+
+                throw;
             }
 
             return Results.Accepted(
                 $"/api/extracao/lotes/{loteId}",
-                new LoteEnfileiradoResponse(
-                    loteId,
-                    roteiroId,
-                    jobsCriados.Count,
-                    jobsCriados.Select(ToJobResumoResponse).ToList()
-                ));
-        }).DisableAntiforgery();
+                CriarRespostaLote(lote));
+        })
+        .WithMetadata(
+            new RequestSizeLimitAttribute(TamanhoMaximoLoteBytes),
+            new RequestFormLimitsAttribute
+            {
+                MultipartBodyLengthLimit = TamanhoMaximoLoteBytes
+            })
+        .DisableAntiforgery();
 
         group.MapPost("/jobs/{jobId:guid}/reprocessar", async (
             Guid jobId,
+            ClaimsPrincipal usuario,
             StaDbContext db,
             IFilaExtracaoPrints fila,
             CancellationToken ct) =>
         {
-            var job = await db.JobsExtracao
-                .FirstOrDefaultAsync(j => j.Id == jobId, ct);
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var job = await db.JobsAnaliseImagem
+                .Include(item => item.LoteAnaliseImagem)
+                .FirstOrDefaultAsync(
+                    item => item.Id == jobId
+                        && item.LoteAnaliseImagem.UsuarioId == usuarioId,
+                    ct);
 
             if (job is null)
-                return Results.NotFound(new { mensagem = "Job de extração não encontrado." });
+            {
+                return Results.NotFound(new
+                {
+                    mensagem = "Job de análise não encontrado."
+                });
+            }
 
             if (job.Status == StatusJobExtracao.Processando)
-                return Results.Conflict(new { mensagem = "Este job já está em processamento no momento." });
+            {
+                return Results.Conflict(new
+                {
+                    mensagem = "Esta imagem já está em análise."
+                });
+            }
 
-            if (job.ImagemRemovidaPeloUsuario)
-                return Results.BadRequest(new { mensagem = "A imagem original deste job foi removida pelo usuário." });
+            var caminhoTemporario = job.CaminhoArquivoTemporario;
 
-            var caminhoArquivo = job.CaminhoArquivo;
-            if (string.IsNullOrWhiteSpace(caminhoArquivo) || !File.Exists(caminhoArquivo))
-                return Results.BadRequest(new { mensagem = "O arquivo original do print não está mais disponível no disco." });
-
-            if (job.LoteId is not Guid loteId || loteId == Guid.Empty)
-                return Results.BadRequest(new { mensagem = "Este job não está associado a um lote válido." });
+            if (string.IsNullOrWhiteSpace(caminhoTemporario)
+                || !File.Exists(caminhoTemporario))
+            {
+                return Results.BadRequest(new
+                {
+                    mensagem = "A cópia temporária da imagem não está mais disponível. Envie a imagem novamente."
+                });
+            }
 
             job.Status = StatusJobExtracao.Pendente;
-            job.MensagemUsuario = "Reenfileirado para novo processamento.";
+            job.MensagemUsuario = "Aguardando nova análise.";
             job.IniciadoEm = null;
             job.ConcluidoEm = null;
             job.TempoProcessamentoMs = null;
-            job.ItensExtraidosCount = 0;
-            job.ItensRequerendoRevisaoCount = 0;
+            job.ModeloEfetivo = null;
+            job.InputTokens = 0;
+            job.OutputTokens = 0;
             job.CategoriaErroInterno = null;
             job.DetalheErroInterno = null;
 
             await db.SaveChangesAsync(ct);
 
-            await fila.EnfileirarAsync(new ComandoExtracaoPrint(
-                job.Id,
-                loteId,
-                job.RoteiroId,
-                job.NomeArquivoOriginal,
-                caminhoArquivo,
-                job.MimeType
-            ), ct);
+            await fila.EnfileirarAsync(
+                new ComandoExtracaoPrint(
+                    job.Id,
+                    job.LoteAnaliseImagemId,
+                    Guid.Empty,
+                    job.NomeArquivoOriginal,
+                    caminhoTemporario,
+                    job.MimeType),
+                ct);
 
             return Results.Accepted(
-                $"/api/extracao/lotes/{loteId}",
-                ToJobResumoResponse(job));
+                $"/api/extracao/lotes/{job.LoteAnaliseImagemId}",
+                CriarRespostaJob(job));
         });
 
         group.MapGet("/jobs/{jobId:guid}", async (
             Guid jobId,
+            ClaimsPrincipal usuario,
             StaDbContext db,
             CancellationToken ct) =>
         {
-            var job = await db.JobsExtracao
-                .AsNoTracking()
-                .Include(j => j.ItensGerados)
-                .FirstOrDefaultAsync(j => j.Id == jobId, ct);
-
-            if (job is null)
-                return Results.NotFound(new { mensagem = "Job de extração não encontrado." });
-
-            return Results.Ok(new JobDetalheResponse(
-                job.Id,
-                job.LoteId,
-                job.RoteiroId,
-                job.NomeArquivoOriginal,
-                job.MimeType,
-                job.Status.ToString(),
-                job.MensagemUsuario,
-                job.ItensExtraidosCount,
-                job.ItensRequerendoRevisaoCount,
-                job.ModeloEfetivo,
-                job.TempoProcessamentoMs,
-                job.CriadoEm,
-                job.IniciadoEm,
-                job.ConcluidoEm,
-                job.ItensGerados
-                    .OrderBy(i => i.CriadoEm)
-                    .Select(i => new JobItemGeradoResponse(
-                        i.Id,
-                        i.Nome,
-                        i.Categoria,
-                        i.RequerRevisao,
-                        i.PossivelDuplicata
-                    ))
-                    .ToList()
-            ));
-        });
-
-        group.MapGet("/roteiros/{roteiroId:guid}/jobs", async (
-            Guid roteiroId,
-            string? status,
-            StaDbContext db,
-            CancellationToken ct) =>
-        {
-            var roteiroExiste = await db.Roteiros
-                .AnyAsync(r => r.Id == roteiroId, ct);
-
-            if (!roteiroExiste)
-                return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
-
-            StatusJobExtracao? statusFiltro = null;
-            if (!string.IsNullOrWhiteSpace(status))
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
             {
-                if (!Enum.TryParse<StatusJobExtracao>(status.Trim(), ignoreCase: true, out var parsedStatus))
-                {
-                    return Results.BadRequest(new
-                    {
-                        mensagem = "Status inválido. Use 'Pendente', 'Processando', 'Concluido' ou 'Falha'."
-                    });
-                }
-
-                statusFiltro = parsedStatus;
+                return Results.Unauthorized();
             }
 
-            var query = db.JobsExtracao
+            var job = await db.JobsAnaliseImagem
                 .AsNoTracking()
-                .Where(j => j.RoteiroId == roteiroId);
+                .Include(item => item.ItensGerados)
+                .Include(item => item.LoteAnaliseImagem)
+                .FirstOrDefaultAsync(
+                    item => item.Id == jobId
+                        && item.LoteAnaliseImagem.UsuarioId == usuarioId,
+                    ct);
 
-            if (statusFiltro.HasValue)
-                query = query.Where(j => j.Status == statusFiltro.Value);
+            if (job is null)
+            {
+                return Results.NotFound(new
+                {
+                    mensagem = "Job de análise não encontrado."
+                });
+            }
 
-            var jobs = await query
-                .OrderByDescending(j => j.CriadoEm)
-                .ToListAsync(ct);
-
-            return Results.Ok(jobs.Select(ToJobResumoResponse).ToList());
+            return Results.Ok(CriarRespostaJobDetalhe(job));
         });
 
         group.MapGet("/lotes/{loteId:guid}", async (
             Guid loteId,
+            ClaimsPrincipal usuario,
             StaDbContext db,
             CancellationToken ct) =>
         {
-            var jobs = await db.JobsExtracao
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var lote = await db.LotesAnaliseImagem
                 .AsNoTracking()
-                .Where(j => j.LoteId == loteId)
-                .OrderBy(j => j.CriadoEm)
-                .ToListAsync(ct);
+                .Include(item => item.Jobs)
+                    .ThenInclude(job => job.ItensGerados)
+                .FirstOrDefaultAsync(
+                    item => item.Id == loteId && item.UsuarioId == usuarioId,
+                    ct);
 
-            if (jobs.Count == 0)
-                return Results.NotFound(new { mensagem = "Lote não encontrado." });
+            if (lote is null)
+            {
+                return Results.NotFound(new
+                {
+                    mensagem = "Lote de análise não encontrado."
+                });
+            }
 
-            var total = jobs.Count;
-            var concluidos = jobs.Count(j => j.Status == StatusJobExtracao.Concluido);
-            var falhas = jobs.Count(j => j.Status == StatusJobExtracao.Falha);
-            var processando = jobs.Count(j => j.Status == StatusJobExtracao.Processando);
-            var pendentes = jobs.Count(j => j.Status == StatusJobExtracao.Pendente);
-            var totalRevisao = jobs.Sum(j => j.ItensRequerendoRevisaoCount);
-
-            return Results.Ok(new LoteStatusResponse(
-                loteId,
-                jobs.First().RoteiroId,
-                total,
-                pendentes,
-                processando,
-                concluidos,
-                falhas,
-                totalRevisao,
-                jobs.Select(ToJobResumoResponse).ToList()
-            ));
+            return Results.Ok(CriarRespostaLote(lote));
         });
     }
 
-    private static JobResumoResponse ToJobResumoResponse(JobExtracao j) => new(
-        j.Id,
-        j.LoteId,
-        j.NomeArquivoOriginal,
-        j.Status.ToString(),
-        j.MensagemUsuario,
-        j.ItensExtraidosCount,
-        j.ItensRequerendoRevisaoCount,
-        j.CriadoEm,
-        j.ConcluidoEm
-    );
+    private static bool TentarObterUsuarioId(
+        ClaimsPrincipal principal,
+        out Guid usuarioId)
+    {
+        var valor = principal.FindFirst("usuario_id")?.Value
+            ?? principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
+            ?? principal.FindFirst("sub")?.Value;
+
+        return Guid.TryParse(valor, out usuarioId);
+    }
+
+    private static string NormalizarMimeType(string? mimeType)
+    {
+        if (string.IsNullOrWhiteSpace(mimeType))
+        {
+            return "image/png";
+        }
+
+        var mime = mimeType.Trim().ToLowerInvariant();
+
+        return mime == "image/jpg" ? "image/jpeg" : mime;
+    }
+
+    private static string ExtensaoParaMimeType(string mimeType) =>
+        mimeType switch
+        {
+            "image/jpeg" => ".jpg",
+            "image/webp" => ".webp",
+            _ => ".png"
+        };
+
+    private static void TentarApagarArquivo(string caminho)
+    {
+        try
+        {
+            if (File.Exists(caminho))
+            {
+                File.Delete(caminho);
+            }
+        }
+        catch
+        {
+            // A limpeza também será feita pelo worker e pela rotina de retenção.
+        }
+    }
+
+    private static LoteAnaliseImagemResponse CriarRespostaLote(
+        LoteAnaliseImagem lote)
+    {
+        var jobs = lote.Jobs
+            .OrderBy(job => job.OrdemNoLote)
+            .Select(CriarRespostaJob)
+            .ToList();
+
+        var concluidos = lote.Jobs.Count(job =>
+            job.Status == StatusJobExtracao.Concluido);
+
+        var falhas = lote.Jobs.Count(job =>
+            job.Status == StatusJobExtracao.Falha);
+
+        var processando = lote.Jobs.Count(job =>
+            job.Status == StatusJobExtracao.Processando);
+
+        var pendentes = lote.Jobs.Count(job =>
+            job.Status == StatusJobExtracao.Pendente);
+
+        return new LoteAnaliseImagemResponse(
+            lote.Id,
+            lote.Status.ToString(),
+            lote.TotalImagens,
+            pendentes,
+            processando,
+            concluidos,
+            falhas,
+            lote.CriadoEm,
+            lote.ConcluidoEm,
+            jobs);
+    }
+
+    private static JobAnaliseImagemResponse CriarRespostaJob(
+        JobAnaliseImagem job) =>
+        new(
+            job.Id,
+            job.LoteAnaliseImagemId,
+            job.OrdemNoLote,
+            job.NomeArquivoOriginal,
+            job.Status.ToString(),
+            job.MensagemUsuario,
+            job.ItensGerados.Count,
+            job.ItensGerados.Count(item => item.RequerRevisao),
+            job.ModeloEfetivo,
+            job.TempoProcessamentoMs,
+            job.CriadoEm,
+            job.ConcluidoEm);
+
+    private static JobAnaliseImagemDetalheResponse CriarRespostaJobDetalhe(
+        JobAnaliseImagem job) =>
+        new(
+            job.Id,
+            job.LoteAnaliseImagemId,
+            job.OrdemNoLote,
+            job.NomeArquivoOriginal,
+            job.MimeType,
+            job.Status.ToString(),
+            job.MensagemUsuario,
+            job.ItensGerados.Count,
+            job.ItensGerados.Count(item => item.RequerRevisao),
+            job.ModeloEfetivo,
+            job.TempoProcessamentoMs,
+            job.InputTokens,
+            job.OutputTokens,
+            job.CriadoEm,
+            job.IniciadoEm,
+            job.ConcluidoEm,
+            job.ItensGerados
+                .OrderBy(item => item.CriadoEm)
+                .Select(item => new ItemSalvoResumoResponse(
+                    item.Id,
+                    item.Nome,
+                    item.Categoria,
+                    item.Endereco,
+                    item.RequerRevisao,
+                    item.CompletudeDados.ToString()))
+                .ToList());
+
+    private sealed record LoteAnaliseImagemResponse(
+        Guid LoteId,
+        string Status,
+        int TotalImagens,
+        int Pendentes,
+        int Processando,
+        int Concluidos,
+        int Falhas,
+        DateTimeOffset CriadoEm,
+        DateTimeOffset? ConcluidoEm,
+        IReadOnlyList<JobAnaliseImagemResponse> Jobs);
+
+    private sealed record JobAnaliseImagemResponse(
+        Guid Id,
+        Guid LoteId,
+        int OrdemNoLote,
+        string NomeArquivoOriginal,
+        string Status,
+        string? MensagemUsuario,
+        int ItensExtraidosCount,
+        int ItensRequerendoRevisaoCount,
+        string? ModeloEfetivo,
+        long? TempoProcessamentoMs,
+        DateTimeOffset CriadoEm,
+        DateTimeOffset? ConcluidoEm);
+
+    private sealed record JobAnaliseImagemDetalheResponse(
+        Guid Id,
+        Guid LoteId,
+        int OrdemNoLote,
+        string NomeArquivoOriginal,
+        string MimeType,
+        string Status,
+        string? MensagemUsuario,
+        int ItensExtraidosCount,
+        int ItensRequerendoRevisaoCount,
+        string? ModeloEfetivo,
+        long? TempoProcessamentoMs,
+        int InputTokens,
+        int OutputTokens,
+        DateTimeOffset CriadoEm,
+        DateTimeOffset? IniciadoEm,
+        DateTimeOffset? ConcluidoEm,
+        IReadOnlyList<ItemSalvoResumoResponse> ItensGerados);
+
+    private sealed record ItemSalvoResumoResponse(
+        Guid Id,
+        string Nome,
+        string Categoria,
+        string? Endereco,
+        bool RequerRevisao,
+        string CompletudeDados);
 }
-
-public sealed record JobResumoResponse(
-    Guid Id,
-    Guid? LoteId,
-    string NomeArquivoOriginal,
-    string Status,
-    string? MensagemUsuario,
-    int ItensExtraidosCount,
-    int ItensRequerendoRevisaoCount,
-    DateTimeOffset CriadoEm,
-    DateTimeOffset? ConcluidoEm
-);
-
-public sealed record JobItemGeradoResponse(
-    Guid Id,
-    string Nome,
-    string Categoria,
-    bool RequerRevisao,
-    bool PossivelDuplicata
-);
-
-public sealed record JobDetalheResponse(
-    Guid Id,
-    Guid? LoteId,
-    Guid RoteiroId,
-    string NomeArquivoOriginal,
-    string MimeType,
-    string Status,
-    string? MensagemUsuario,
-    int ItensExtraidosCount,
-    int ItensRequerendoRevisaoCount,
-    string? ModeloEfetivo,
-    long? TempoProcessamentoMs,
-    DateTimeOffset CriadoEm,
-    DateTimeOffset? IniciadoEm,
-    DateTimeOffset? ConcluidoEm,
-    IReadOnlyList<JobItemGeradoResponse> ItensGerados
-);
-
-public sealed record LoteEnfileiradoResponse(
-    Guid LoteId,
-    Guid RoteiroId,
-    int TotalEnviados,
-    IReadOnlyList<JobResumoResponse> Jobs
-);
-
-public sealed record LoteStatusResponse(
-    Guid LoteId,
-    Guid RoteiroId,
-    int TotalPrints,
-    int Pendentes,
-    int Processando,
-    int Concluidos,
-    int Falhas,
-    int TotalItensRequerendoRevisao,
-    IReadOnlyList<JobResumoResponse> Jobs
-);

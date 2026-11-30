@@ -159,6 +159,247 @@ namespace STA.Infrastructure.Migrations
                     b.ToTable("itens_roteiro", (string)null);
                 });
 
+            modelBuilder.Entity("STA.Domain.Entities.ItemSalvo", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("AtualizadoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("BairroOuRegiao")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("CamposPendentesJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Categoria")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("CategoriaAlternativa")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("CompletudeDados")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Compromisso")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("CriadoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly?>("DataAgendada")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Descricao")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int?>("DuracaoMinutos")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Endereco")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<string>("FonteExtracao")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("FontesPesquisaJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FusoHorarioId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<TimeOnly?>("HorarioAgendado")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<TimeOnly?>("HorarioPreferido")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<bool>("IngressoAdquirido")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("ItemDuplicadoReferenciaId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("JobAnaliseImagemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("ModeloEfetivo")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("Moeda")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("MotivoRevisao")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Nome")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Notas")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("Origem")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<bool>("PossivelDuplicata")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("RequerRevisao")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Requisitos")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("RevisadoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TipoAgendamento")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("UrlMapa")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly?>("ValidoAte")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("ValidoDe")
+                        .HasColumnType("date");
+
+                    b.Property<decimal?>("ValorEstimado")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<string>("VersaoPrompt")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobAnaliseImagemId");
+
+                    b.HasIndex("UsuarioId", "Compromisso");
+
+                    b.HasIndex("UsuarioId", "Nome");
+
+                    b.HasIndex("UsuarioId", "RequerRevisao");
+
+                    b.ToTable("itens_salvos", (string)null);
+                });
+
+            modelBuilder.Entity("STA.Domain.Entities.JobAnaliseImagem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ArquivoTemporarioExpiraEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CaminhoArquivoTemporario")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("CategoriaErroInterno")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTimeOffset?>("ConcluidoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CriadoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DetalheErroInterno")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<DateTimeOffset?>("IniciadoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("InputTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("LoteAnaliseImagemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("MensagemUsuario")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("MimeType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ModeloEfetivo")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("NomeArquivoOriginal")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)");
+
+                    b.Property<int>("OrdemNoLote")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OutputTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<long?>("TempoProcessamentoMs")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ArquivoTemporarioExpiraEm");
+
+                    b.HasIndex("LoteAnaliseImagemId", "OrdemNoLote")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "CriadoEm");
+
+                    b.ToTable("jobs_analise_imagem", (string)null);
+                });
+
             modelBuilder.Entity("STA.Domain.Entities.JobExtracao", b =>
                 {
                     b.Property<Guid>("Id")
@@ -236,6 +477,47 @@ namespace STA.Infrastructure.Migrations
                     b.HasIndex("Status", "CriadoEm");
 
                     b.ToTable("jobs_extracao", (string)null);
+                });
+
+            modelBuilder.Entity("STA.Domain.Entities.LoteAnaliseImagem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ConcluidoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CriadoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("IniciadoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("JobsComFalha")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("JobsConcluidos")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<int>("TotalImagens")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status", "CriadoEm");
+
+                    b.HasIndex("UsuarioId", "CriadoEm");
+
+                    b.ToTable("lotes_analise_imagem", (string)null);
                 });
 
             modelBuilder.Entity("STA.Domain.Entities.Roteiro", b =>
@@ -318,6 +600,50 @@ namespace STA.Infrastructure.Migrations
                     b.ToTable("usuarios", (string)null);
                 });
 
+            modelBuilder.Entity("STA.Domain.Entities.VinculoItemRoteiro", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("AtualizadoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CriadoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("Dia")
+                        .HasColumnType("integer");
+
+                    b.Property<TimeOnly?>("HorarioNoRoteiro")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<bool>("IncluidoNoPlanoFinal")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("ItemSalvoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("Ordem")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("RoteiroId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemSalvoId");
+
+                    b.HasIndex("RoteiroId", "IncluidoNoPlanoFinal");
+
+                    b.HasIndex("RoteiroId", "ItemSalvoId")
+                        .IsUnique();
+
+                    b.HasIndex("RoteiroId", "Dia", "Ordem");
+
+                    b.ToTable("vinculos_itens_roteiro", (string)null);
+                });
+
             modelBuilder.Entity("STA.Domain.Entities.ItemRoteiro", b =>
                 {
                     b.HasOne("STA.Domain.Entities.JobExtracao", "JobExtracao")
@@ -336,6 +662,35 @@ namespace STA.Infrastructure.Migrations
                     b.Navigation("Roteiro");
                 });
 
+            modelBuilder.Entity("STA.Domain.Entities.ItemSalvo", b =>
+                {
+                    b.HasOne("STA.Domain.Entities.JobAnaliseImagem", "JobAnaliseImagem")
+                        .WithMany("ItensGerados")
+                        .HasForeignKey("JobAnaliseImagemId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("STA.Domain.Entities.Usuario", "Usuario")
+                        .WithMany("ItensSalvos")
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("JobAnaliseImagem");
+
+                    b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("STA.Domain.Entities.JobAnaliseImagem", b =>
+                {
+                    b.HasOne("STA.Domain.Entities.LoteAnaliseImagem", "LoteAnaliseImagem")
+                        .WithMany("Jobs")
+                        .HasForeignKey("LoteAnaliseImagemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("LoteAnaliseImagem");
+                });
+
             modelBuilder.Entity("STA.Domain.Entities.JobExtracao", b =>
                 {
                     b.HasOne("STA.Domain.Entities.Roteiro", "Roteiro")
@@ -345,6 +700,17 @@ namespace STA.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Roteiro");
+                });
+
+            modelBuilder.Entity("STA.Domain.Entities.LoteAnaliseImagem", b =>
+                {
+                    b.HasOne("STA.Domain.Entities.Usuario", "Usuario")
+                        .WithMany("LotesAnaliseImagem")
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Usuario");
                 });
 
             modelBuilder.Entity("STA.Domain.Entities.Roteiro", b =>
@@ -357,9 +723,43 @@ namespace STA.Infrastructure.Migrations
                     b.Navigation("Usuario");
                 });
 
+            modelBuilder.Entity("STA.Domain.Entities.VinculoItemRoteiro", b =>
+                {
+                    b.HasOne("STA.Domain.Entities.ItemSalvo", "ItemSalvo")
+                        .WithMany("VinculosRoteiros")
+                        .HasForeignKey("ItemSalvoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("STA.Domain.Entities.Roteiro", "Roteiro")
+                        .WithMany("VinculosItensSalvos")
+                        .HasForeignKey("RoteiroId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ItemSalvo");
+
+                    b.Navigation("Roteiro");
+                });
+
+            modelBuilder.Entity("STA.Domain.Entities.ItemSalvo", b =>
+                {
+                    b.Navigation("VinculosRoteiros");
+                });
+
+            modelBuilder.Entity("STA.Domain.Entities.JobAnaliseImagem", b =>
+                {
+                    b.Navigation("ItensGerados");
+                });
+
             modelBuilder.Entity("STA.Domain.Entities.JobExtracao", b =>
                 {
                     b.Navigation("ItensGerados");
+                });
+
+            modelBuilder.Entity("STA.Domain.Entities.LoteAnaliseImagem", b =>
+                {
+                    b.Navigation("Jobs");
                 });
 
             modelBuilder.Entity("STA.Domain.Entities.Roteiro", b =>
@@ -367,10 +767,16 @@ namespace STA.Infrastructure.Migrations
                     b.Navigation("Itens");
 
                     b.Navigation("JobsExtracao");
+
+                    b.Navigation("VinculosItensSalvos");
                 });
 
             modelBuilder.Entity("STA.Domain.Entities.Usuario", b =>
                 {
+                    b.Navigation("ItensSalvos");
+
+                    b.Navigation("LotesAnaliseImagem");
+
                     b.Navigation("Roteiros");
                 });
 #pragma warning restore 612, 618

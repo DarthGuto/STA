@@ -4,6 +4,7 @@
     <Project Path="corte-vertical/Runner/CorteVertical.Runner.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/STA.AiService/STA.AiService.csproj" />
     <Project Path="src/STA.Api/STA.Api.csproj" />
     <Project Path="src/STA.Application/STA.Application.csproj" />
     <Project Path="src/STA.Domain/STA.Domain.csproj" />

@@ -1,6 +1,6 @@
 # Backlog — STA
 
-Atualizado em 29/11/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api) e o diagnóstico do front-end Flutter.
+Atualizado em 30/11/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api) e o diagnóstico do front-end Flutter.
 
 Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · **P1** inconsistência ou dívida técnica
 
@@ -57,6 +57,12 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [ ] Avaliar memória, latência e aderência a JSON estruturado na plataforma alvo e, se viável, implementar sobre `IExtratorDeItem`.
 - **Pronto quando:** plugável sem alterar os casos de uso e sem comprometer a estabilidade do dispositivo.
 
+### 2.7 Fluxo de captura e processamento de imagens
+- [ ] Consolidar o contrato da `STA.Api` para envio individual e em lote, com status por imagem, ordem original do envio, consulta de resultados e atualização posterior do item salvo.
+- [ ] Garantir que cada resultado da IA seja salvo primeiro na biblioteca global de sugestões. A revisão posterior deve atualizar o mesmo item, sem criar duplicata, e permitir associação a um roteiro.
+- [ ] Preservar sempre os arquivos originais do usuário. Apagar somente cópias temporárias derivadas criadas pelo serviço, conforme a política de retenção.
+- **Pronto quando:** envios individuais e em lote mantêm status e ordenação, resultados completos e parciais ficam consultáveis, e a edição do usuário atualiza o item persistido.
+
 ---
 
 ## 3. Pendente — Front-end (Flutter)
@@ -94,14 +100,25 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 6. [ ] **Câmbio fixo e `localhost:5000`**: cotações fixas no enum `MoedaPreferida` (ver 2.3) e URL padrão do serviço de IA apontando para `localhost`, que não funciona em celular físico nem em emulador. Tornar a URL configurável.
 7. [ ] **Botões animados duplicados**: `_ActionPulse`, `_TapBounceButton` e `_ConfigPulseButton` repetem a mesma estrutura. Extrair um widget compartilhado.
 8. [ ] **Dependência possivelmente sem uso**: `material_ui: ^1.1.0` no `pubspec.yaml`. Confirmar e remover se não for usada.
+9. [ ] **Identificação da conta nas configurações**: exibir o e-mail da conta autenticada. Manter login por e-mail como forma inicial de acesso; avaliar login por nome de usuário posteriormente.
+
+### 3.3 Fluxo de captura e importação por IA
+- [ ] **Captura contínua pela câmera:** verificar o tamanho da imagem, reduzir a cópia de envio quando necessário segundo o perfil de qualidade e enfileirar a análise sem bloquear a câmera. Permitir novas fotos enquanto as anteriores são enviadas ou analisadas.
+- [ ] **Política de rede na fila:** quando a preferência for “Apenas Wi-Fi”, manter os envios aguardando até haver conexão permitida; informar o estado da fila sem apagar nem perder capturas.
+- [ ] **Galeria com uma imagem:** manter a imagem visível durante o processamento, com indicação/animação de análise; ao receber o resultado, exibir o item real para revisão. Como ele já foi salvo na biblioteca global, editar confirmação, requisito de ingresso e data/horário deve atualizar esse mesmo item.
+- [ ] **Galeria com várias imagens:** aceitar seleção múltipla, mostrar processamento por imagem ou no banner, preservar a ordem de envio e exibir os resultados em dois grupos: primeiro itens completos, depois itens parciais/requerendo revisão; dentro de cada grupo, respeitar a ordem de envio.
+- [ ] **Revisão e destino:** permitir selecionar itens retornados para associar ao roteiro escolhido; itens não selecionados continuam como sugestões globais. Campos confirmados, requisito de ingresso e data/horário devem persistir na entrada correspondente.
+- [ ] **Falha, resultado parcial e nova tentativa:** mostrar o estado real de cada imagem e permitir revisão ou reenvio sem apresentar a prévia local como se fosse resultado da IA; não apagar a mídia original.
+- **Pronto quando:** a câmera permanece pronta para capturas sucessivas; envios individuais e em lote têm feedback claro; resultados completos/parciais aparecem na ordem combinada; e a revisão salva alterações no item global correto.
 
 ---
 
 ## 4. Ordem sugerida
 
 1. **Integridade de dados no front** (3.1: itens 1, 3, 4 e P1 item 1).
-2. **Regras de negócio** (3.1: itens 2 e 5; back-end 2.1).
-3. **Moeda de referência de ponta a ponta** (2.2 → 2.3, que também elimina o câmbio fixo).
-4. **Alinhamento de UI e limpeza** (3.2: itens 2 a 8).
-5. **BYOK e configuração dinâmica** (2.4 → 2.5).
-6. **Extrator local** (2.6), por último, por ser o item de maior incerteza.
+2. **Fluxo de captura e importação por IA** (2.7 e 3.3: câmera contínua, lote da galeria, estado do processamento, revisão e atualização dos itens globais).
+3. **Regras de negócio** (3.1: itens 2 e 5; back-end 2.1).
+4. **Moeda de referência de ponta a ponta** (2.2 → 2.3, que também elimina o câmbio fixo).
+5. **Alinhamento de UI e limpeza** (3.2: itens 2 a 8).
+6. **BYOK e configuração dinâmica** (2.4 → 2.5).
+7. **Extrator local** (2.6), por último, por ser o item de maior incerteza.

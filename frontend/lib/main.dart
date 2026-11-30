@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/screens/configuracoes_screen.dart';
 import 'package:frontend/screens/incluir_item_screen.dart';
+import 'package:frontend/screens/login_screen.dart';
+import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/screens/roteiro_detalhe_screen.dart';
 import 'package:frontend/state/app_state.dart';
 
@@ -235,8 +237,27 @@ class StaApp extends StatelessWidget {
               surface: AppColors.backgroundCreme,
             ),
           ),
-          home: const HomeRoteirosScreen(),
+          home: const _TelaInicialAutenticada(),
         );
+      },
+    );
+  }
+}
+
+
+class _TelaInicialAutenticada extends StatelessWidget {
+  const _TelaInicialAutenticada();
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: StaAuthService.instance,
+      builder: (context, _) {
+        if (StaAuthService.instance.estaAutenticado) {
+          return const HomeRoteirosScreen();
+        }
+
+        return LoginScreen(onAuthenticated: (_) {});
       },
     );
   }
