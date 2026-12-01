@@ -1,0 +1,326 @@
+import 'dart:convert';
+
+import 'package:frontend/main.dart';
+import 'package:frontend/services/auth_service.dart';
+import 'package:frontend/state/app_state.dart';
+import 'package:http/http.dart' as http;
+
+class ItemSalvoSyncService {
+  ItemSalvoSyncService._();
+
+  static final instance = ItemSalvoSyncService._();
+
+  static const String _apiBaseUrlDefine = String.fromEnvironment(
+    'STA_API_BASE_URL',
+    defaultValue: '',
+  );
+
+  String _resolverBaseUrlApi() {
+    final definida = _apiBaseUrlDefine.trim();
+    if (definida.isNotEmpty) {
+      return definida.replaceAll(RegExp(r'/+$'), '');
+    }
+
+    final hostBruto = Uri.base.host.trim();
+    final host = hostBruto.isEmpty ? 'localhost' : hostBruto;
+    final esquema = Uri.base.scheme == 'https' ? 'https' : 'http';
+    final porta = host == 'localhost' || host == '127.0.0.1' ? 5265 : 8080;
+    return '$esquema://$host:$porta';
+  }
+
+  Map<String, String> _headers() {
+    final token = StaAuthService.instance.accessToken;
+    if (token == null || token.trim().isEmpty) {
+      throw StateError('Sua sessão expirou. Entre novamente na conta.');
+    }
+    return {
+      'Authorization': 'Bearer ${token.trim()}',
+      'Content-Type': 'application/json',
+    };
+  }
+
+  Uri _uri([String caminho = '']) =>
+      Uri.parse('${_resolverBaseUrlApi()}/api/itens-salvos$caminho');
+
+  Future<List<ItemRoteiro>> listarItens() async {
+    final resposta = await http.get(_uri('/'), headers: _headers());
+    if (resposta.statusCode != 200) {
+      throw _erroDaResposta(resposta, 'Não foi possível carregar seus itens.');
+    }
+
+    final json = jsonDecode(resposta.body);
+    if (json is! List) {
+      throw const FormatException(
+        'A API retornou uma lista de itens inválida.',
+      );
+    }
+
+    return json.whereType<Map<String, dynamic>>().map(_itemDeResposta).toList();
+  }
+
+  Future<ItemRoteiro> criarItem(ItemRoteiro item) async {
+    final resposta = await http.post(
+      _uri('/'),
+      headers: _headers(),
+      body: jsonEncode(_requestCriacao(item)),
+    );
+    if (resposta.statusCode != 201 && resposta.statusCode != 200) {
+      throw _erroDaResposta(
+        resposta,
+        'Não foi possível salvar o item na conta.',
+      );
+    }
+
+    final json = jsonDecode(resposta.body);
+    if (json is! Map<String, dynamic>) {
+      throw const FormatException(
+        'A API retornou o item criado em formato inválido.',
+      );
+    }
+    return _itemDeResposta(json, itemLocal: item);
+  }
+
+  Future<bool> atualizarRegras({
+    required String itemId,
+    required bool certeza,
+    required bool requerIngresso,
+    required bool ingressoAdquirido,
+    required TipoAgendamentoItem tipoAgendamento,
+    required DateTime? dataFixa,
+    required String horarioFixo,
+    required DateTime? validoDe,
+    required DateTime? validoAte,
+  }) async {
+    final resposta = await http.patch(
+      _uri('/$itemId/regras'),
+      headers: _headers(),
+      body: jsonEncode({
+        'certeza': certeza,
+        'requerIngresso': requerIngresso,
+        'ingressoAdquirido': ingressoAdquirido,
+        'tipoAgendamento': _tipoAgendamento(tipoAgendamento),
+        'dataFixa': _data(dataFixa),
+        'horarioFixo': horarioFixo,
+        'validoDe': _data(validoDe),
+        'validoAte': _data(validoAte),
+        'fusoHorarioId': null,
+      }),
+    );
+
+    if (resposta.statusCode == 404) return false;
+    if (resposta.statusCode >= 200 && resposta.statusCode < 300) return true;
+    throw _erroDaResposta(
+      resposta,
+      'Não foi possível sincronizar as alterações com a API.',
+    );
+  }
+
+  Future<bool> atualizarConteudo(ItemRoteiro item) async {
+    final resposta = await http.patch(
+      _uri('/${item.id}/conteudo'),
+      headers: _headers(),
+      body: jsonEncode({
+        'nome': item.nome,
+        'categoria': item.categoria.name,
+        'endereco': item.endereco.isEmpty ? item.localNome : item.endereco,
+        'bairroOuRegiao': item.bairroOuRegiao,
+        'valorEstimado': item.precoEstimado,
+        'moeda': item.moeda,
+        'notas': item.comentario,
+        'descricao': item.subtitulo,
+        'duracaoMinutos': item.duracaoMinutos,
+        'horarioPreferido': _horaValida(item.horarioInicio),
+        'latitude': item.latitude == 0 ? null : item.latitude,
+        'longitude': item.longitude == 0 ? null : item.longitude,
+        'urlMapa': item.linkExterno.isEmpty ? null : item.linkExterno,
+      }),
+    );
+    if (resposta.statusCode == 404) return false;
+    if (resposta.statusCode >= 200 && resposta.statusCode < 300) return true;
+    throw _erroDaResposta(
+      resposta,
+      'Não foi possível sincronizar o item editado.',
+    );
+  }
+
+  Map<String, dynamic> _requestCriacao(ItemRoteiro item) => {
+    'nome': item.nome,
+    'categoria': item.categoria.name,
+    'categoriaAlternativa': null,
+    'endereco': item.endereco.isEmpty ? item.localNome : item.endereco,
+    'bairroOuRegiao': item.bairroOuRegiao,
+    'valorEstimado': item.precoEstimado,
+    'moeda': item.moeda,
+    'notas': item.comentario,
+    'descricao': item.subtitulo,
+    'duracaoMinutos': item.duracaoMinutos,
+    'horarioPreferido': _horaValida(item.horarioInicio),
+    'certeza': item.certeza,
+    'requerIngresso': item.requerIngresso,
+    'ingressoAdquirido': item.ingressoAdquirido,
+    'tipoAgendamento': _tipoAgendamento(item.tipoAgendamento),
+    'dataFixa': _data(item.dataFixa),
+    'horarioFixo': item.tipoAgendamento == TipoAgendamentoItem.dataFixa
+        ? _horaValida(item.horarioInicio)
+        : null,
+    'validoDe': _data(item.validoDe),
+    'validoAte': _data(item.validoAte),
+    'fusoHorarioId': null,
+    'latitude': item.latitude == 0 ? null : item.latitude,
+    'longitude': item.longitude == 0 ? null : item.longitude,
+    'urlMapa': item.linkExterno.isEmpty ? null : item.linkExterno,
+    'requerRevisao': item.tags.any(
+      (tag) => tag.toLowerCase().contains('requer revisão'),
+    ),
+    'motivoRevisao': null,
+  };
+
+  ItemRoteiro _itemDeResposta(
+    Map<String, dynamic> json, {
+    ItemRoteiro? itemLocal,
+  }) {
+    final categoriaTexto = (json['categoria'] ?? '').toString().toLowerCase();
+    final categoria = CategoriaItem.values.firstWhere(
+      (valor) =>
+          valor.name.toLowerCase() == categoriaTexto ||
+          valor.label.toLowerCase() == categoriaTexto,
+      orElse: () => _categoriaPorTexto(categoriaTexto),
+    );
+    final tipoTexto = (json['tipoAgendamento'] ?? 'Livre').toString();
+    final tipo = TipoAgendamentoItem.values.firstWhere(
+      (valor) => valor.name.toLowerCase() == tipoTexto.toLowerCase(),
+      orElse: () => TipoAgendamentoItem.livre,
+    );
+    final preco = (json['valorEstimado'] as num?)?.toDouble() ?? 0.0;
+    final moeda = (json['moeda'] ?? 'BRL').toString();
+    final moedaInfo = MoedaPreferida.values.firstWhere(
+      (valor) => valor.codigo.toLowerCase() == moeda.toLowerCase(),
+      orElse: () => MoedaPreferida.brl,
+    );
+    final nome = (json['nome'] ?? itemLocal?.nome ?? 'Item salvo').toString();
+    final enderecoBruto = (json['endereco'] ?? '').toString();
+    final endereco = _enderecoEhMarcadorOrigem(enderecoBruto)
+        ? ''
+        : enderecoBruto;
+    final bairro = (json['bairroOuRegiao'] ?? '').toString();
+    final origem = (json['origem'] ?? '').toString();
+    final tags = <String>{
+      if (origem.isNotEmpty) origem,
+      if (itemLocal != null) ...itemLocal.tags.where(_tagDefineOrigem),
+      if (json['requerRevisao'] == true) 'Requer revisão',
+    }.toList();
+    final localNomeApi = (json['localNome'] ?? '').toString().trim();
+    final localNomeAnterior = itemLocal?.localNome.trim() ?? '';
+    final localNome =
+        !_enderecoEhMarcadorOrigem(localNomeApi) && localNomeApi.isNotEmpty
+        ? localNomeApi
+        : (!_enderecoEhMarcadorOrigem(localNomeAnterior) &&
+                  localNomeAnterior.isNotEmpty
+              ? localNomeAnterior
+              : (endereco.isNotEmpty
+                    ? endereco
+                    : (bairro.isNotEmpty ? bairro : nome)));
+
+    return ItemRoteiro(
+      id: (json['id'] ?? itemLocal?.id ?? '').toString(),
+      roteiroId: itemLocal?.roteiroId ?? '',
+      categoria: categoria,
+      nome: nome,
+      subtitulo: (json['descricao'] ?? '').toString(),
+      localNome: localNome,
+      bairroOuRegiao: bairro,
+      endereco: endereco,
+      latitude: (json['latitude'] as num?)?.toDouble() ?? 0,
+      longitude: (json['longitude'] as num?)?.toDouble() ?? 0,
+      diaPrevisto: itemLocal?.diaPrevisto ?? 1,
+      horarioInicio:
+          (json['horarioFixo'] ??
+                  json['horarioPreferido'] ??
+                  itemLocal?.horarioInicio ??
+                  '12:30')
+              .toString(),
+      duracaoMinutos:
+          (json['duracaoMinutos'] as num?)?.toInt() ??
+          itemLocal?.duracaoMinutos ??
+          60,
+      precoEstimado: preco,
+      moeda: moeda,
+      precoEmReais: preco * moedaInfo.taxaParaBrl,
+      pagoAntecipadamente: json['ingressoAdquirido'] == true,
+      codigoReserva: itemLocal?.codigoReserva ?? '',
+      status:
+          json['compromisso'] == 'Confirmado' ||
+              json['compromisso'] == 'ConfirmadoComRequisito'
+          ? 'Confirmado'
+          : 'Desejado',
+      prioridade: itemLocal?.prioridade ?? 1,
+      avaliacao: itemLocal?.avaliacao ?? 0,
+      linkExterno: (json['urlMapa'] ?? '').toString(),
+      tags: tags.isEmpty ? (itemLocal?.tags ?? const []) : tags,
+      comentario: (json['notas'] ?? '').toString(),
+      certeza: json['certeza'] == true,
+      requerIngresso: json['requerIngresso'] == true,
+      ingressoAdquirido: json['ingressoAdquirido'] == true,
+      tipoAgendamento: tipo,
+      dataFixa: DateTime.tryParse((json['dataFixa'] ?? '').toString()),
+      validoDe: DateTime.tryParse((json['validoDe'] ?? '').toString()),
+      validoAte: DateTime.tryParse((json['validoAte'] ?? '').toString()),
+    );
+  }
+
+  bool _enderecoEhMarcadorOrigem(String valor) {
+    final normalizado = valor.trim().toLowerCase();
+    return normalizado.startsWith('identificado via ') ||
+        normalizado == 'entrada manual' ||
+        normalizado.startsWith('file:') ||
+        normalizado.startsWith('blob:') ||
+        normalizado.startsWith('content:') ||
+        RegExp(r'\.(jpe?g|png|webp|heic)(?:[?#].*)?$').hasMatch(normalizado);
+  }
+
+  bool _tagDefineOrigem(String tag) => const {
+    'CAMERA',
+    'CÂMERA',
+    'GALERIA',
+    'MANUAL',
+    'PRINT',
+  }.contains(tag.trim().toUpperCase());
+
+  CategoriaItem _categoriaPorTexto(String texto) {
+    if (texto.contains('trans')) return CategoriaItem.transporte;
+    if (texto.contains('hosped')) return CategoriaItem.hospedagem;
+    if (texto.contains('gastr') || texto.contains('restaur')) {
+      return CategoriaItem.gastronomia;
+    }
+    if (texto.contains('compr')) return CategoriaItem.compras;
+    return CategoriaItem.atracao;
+  }
+
+  String _tipoAgendamento(TipoAgendamentoItem tipo) => switch (tipo) {
+    TipoAgendamentoItem.livre => 'Livre',
+    TipoAgendamentoItem.dataFixa => 'DataFixa',
+    TipoAgendamentoItem.janelaValidade => 'JanelaValidade',
+  };
+
+  String? _horaValida(String texto) {
+    final correspondencia = RegExp(r'^([01]?\d|2[0-3]):([0-5]\d)$')
+        .firstMatch(texto.trim());
+    if (correspondencia == null) return null;
+    return '${correspondencia.group(1)!.padLeft(2, '0')}:${correspondencia.group(2)}';
+  }
+
+  String? _data(DateTime? valor) =>
+      valor == null ? null : valor.toIso8601String().split('T').first;
+
+  Exception _erroDaResposta(http.Response resposta, String padrao) {
+    try {
+      final json = jsonDecode(resposta.body);
+      if (json is Map<String, dynamic> && json['mensagem'] is String) {
+        return Exception(json['mensagem'] as String);
+      }
+    } catch (_) {
+      // Usa a mensagem padrão quando o servidor não enviou JSON.
+    }
+    return Exception('$padrao (HTTP ${resposta.statusCode}).');
+  }
+}

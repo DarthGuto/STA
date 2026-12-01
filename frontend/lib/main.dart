@@ -1,13 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/screens/configuracoes_screen.dart';
 import 'package:frontend/screens/incluir_item_screen.dart';
 import 'package:frontend/screens/login_screen.dart';
 import 'package:frontend/services/auth_service.dart';
+import 'package:frontend/services/fila_analise_capturas_service.dart';
 import 'package:frontend/screens/roteiro_detalhe_screen.dart';
 import 'package:frontend/state/app_state.dart';
+import 'package:frontend/services/item_salvo_sync_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -79,6 +83,8 @@ class AppColors {
   static Color get activeHighlight => modoDaltonico ? cbHighlight : sunYellow;
 }
 
+enum TipoAgendamentoItem { livre, dataFixa, janelaValidade }
+
 enum CategoriaItem {
   transporte(label: 'Transporte', icon: Icons.train_outlined),
   hospedagem(label: 'Hospedagem', icon: Icons.hotel_outlined),
@@ -112,7 +118,9 @@ class ItemRoteiro {
   // mas pode ser alterado em memória pelo setter abaixo. A tela de detalhe faz
   // `item.pagoAntecipadamente = ...`, e um campo não-final impediria o `const`
   // que o mock_roteiros_data.dart usa.
-  static final Expando<bool> _pagoAlterado = Expando<bool>('pagoAntecipadamente');
+  static final Expando<bool> _pagoAlterado = Expando<bool>(
+    'pagoAntecipadamente',
+  );
   final bool _pagoInicial;
   bool get pagoAntecipadamente => _pagoAlterado[this] ?? _pagoInicial;
   set pagoAntecipadamente(bool valor) => _pagoAlterado[this] = valor;
@@ -123,6 +131,30 @@ class ItemRoteiro {
   final String linkExterno;
   final List<String> tags;
   final String comentario;
+
+  /// Preferência do usuário: este item deve entrar em qualquer roteiro
+  /// compatível com o destino.
+  final bool certeza;
+
+  /// Exigência informativa de ingresso, separada da escolha de destino/data.
+  final bool requerIngresso;
+
+  /// Indica que a pessoa já adquiriu o ingresso ou a reserva necessária.
+  final bool ingressoAdquirido;
+
+  /// Define se o item pode ser movido livremente, tem data fixa ou janela.
+  final TipoAgendamentoItem tipoAgendamento;
+  final DateTime? dataFixa;
+  final DateTime? validoDe;
+  final DateTime? validoAte;
+
+  bool get temDataFixa =>
+      tipoAgendamento == TipoAgendamentoItem.dataFixa && dataFixa != null;
+
+  bool get temJanelaValidade =>
+      tipoAgendamento == TipoAgendamentoItem.janelaValidade &&
+      validoDe != null &&
+      validoAte != null;
 
   const ItemRoteiro({
     required this.id,
@@ -149,11 +181,27 @@ class ItemRoteiro {
     required this.linkExterno,
     required this.tags,
     required this.comentario,
+    this.certeza = false,
+    this.requerIngresso = false,
+    this.ingressoAdquirido = false,
+    this.tipoAgendamento = TipoAgendamentoItem.livre,
+    this.dataFixa,
+    this.validoDe,
+    this.validoAte,
   }) : _pagoInicial = pagoAntecipadamente;
 
   ItemRoteiro copyWith({
     bool? pagoAntecipadamente,
     String? status,
+    bool? certeza,
+    bool? requerIngresso,
+    bool? ingressoAdquirido,
+    TipoAgendamentoItem? tipoAgendamento,
+    DateTime? dataFixa,
+    DateTime? validoDe,
+    DateTime? validoAte,
+    bool limparDataFixa = false,
+    bool limparValidade = false,
   }) {
     return ItemRoteiro(
       id: id,
@@ -180,6 +228,13 @@ class ItemRoteiro {
       linkExterno: linkExterno,
       tags: tags,
       comentario: comentario,
+      certeza: certeza ?? this.certeza,
+      requerIngresso: requerIngresso ?? this.requerIngresso,
+      ingressoAdquirido: ingressoAdquirido ?? this.ingressoAdquirido,
+      tipoAgendamento: tipoAgendamento ?? this.tipoAgendamento,
+      dataFixa: limparDataFixa ? null : dataFixa ?? this.dataFixa,
+      validoDe: limparValidade ? null : validoDe ?? this.validoDe,
+      validoAte: limparValidade ? null : validoAte ?? this.validoAte,
     );
   }
 }
@@ -210,13 +265,15 @@ class RoteiroModel {
     this.corOnda3 = AppColors.tealWaveLight,
     this.corSol = AppColors.sunYellow,
     List<ItemRoteiro>? itens,
-  })  : corBase = corFundo ?? corBase ?? AppColors.tealPrimary,
-        itens = itens ?? [];
+  }) : corBase = corFundo ?? corBase ?? AppColors.tealPrimary,
+       itens = itens ?? [];
 
   void atualizarDias(int novosDias) {
     dias = novosDias.clamp(1, 365);
   }
 }
+
+final GlobalKey<NavigatorState> _staNavigatorKey = GlobalKey<NavigatorState>();
 
 class StaApp extends StatelessWidget {
   const StaApp({super.key});
@@ -227,6 +284,7 @@ class StaApp extends StatelessWidget {
       animation: StaAppState.instance,
       builder: (context, _) {
         return MaterialApp(
+          navigatorKey: _staNavigatorKey,
           title: 'Roteiros',
           debugShowCheckedModeBanner: false,
           theme: ThemeData(
@@ -237,13 +295,20 @@ class StaApp extends StatelessWidget {
               surface: AppColors.backgroundCreme,
             ),
           ),
+          builder: (context, child) {
+            return Column(
+              children: [
+                const _BannerFilaAnalise(),
+                Expanded(child: child ?? const SizedBox.shrink()),
+              ],
+            );
+          },
           home: const _TelaInicialAutenticada(),
         );
       },
     );
   }
 }
-
 
 class _TelaInicialAutenticada extends StatelessWidget {
   const _TelaInicialAutenticada();
@@ -263,6 +328,943 @@ class _TelaInicialAutenticada extends StatelessWidget {
   }
 }
 
+class _BannerFilaAnalise extends StatefulWidget {
+  const _BannerFilaAnalise();
+
+  @override
+  State<_BannerFilaAnalise> createState() => _BannerFilaAnaliseState();
+}
+
+class _BannerFilaAnaliseState extends State<_BannerFilaAnalise> {
+  final Set<String> _lotesConhecidos = {};
+  Timer? _timer;
+  LoteCapturasEmFila? _loteConfirmado;
+
+  @override
+  void initState() {
+    super.initState();
+    final fila = FilaAnaliseCapturasService.instance;
+    _lotesConhecidos.addAll(fila.lotes.map((lote) => lote.id));
+    fila.addListener(_aoAtualizarFila);
+  }
+
+  void _aoAtualizarFila() {
+    final fila = FilaAnaliseCapturasService.instance;
+    final novos = fila.lotes
+        .where((lote) => _lotesConhecidos.add(lote.id))
+        .toList(growable: false);
+    if (novos.isEmpty || !mounted) return;
+
+    final novoLote = novos.first;
+    _timer?.cancel();
+    setState(() => _loteConfirmado = novoLote);
+    _timer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      setState(() => _loteConfirmado = null);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    FilaAnaliseCapturasService.instance.removeListener(_aoAtualizarFila);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!StaAuthService.instance.estaAutenticado || _loteConfirmado == null) {
+      return const SizedBox.shrink();
+    }
+
+    final lote = _loteConfirmado!;
+    final quantidade = lote.totalImagens;
+    final mensagem = quantidade == 1
+        ? '1 imagem entrou na fila de análise'
+        : '$quantidade imagens entraram na fila de análise';
+
+    return Material(
+      color: Colors.transparent,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+          child: Material(
+            color: AppColors.tealWaveDark,
+            borderRadius: BorderRadius.circular(16),
+            elevation: 5,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.auto_awesome_rounded,
+                    color: AppColors.activeHighlight,
+                    size: 21,
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Text(
+                      mensagem,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ItemRevisaoLote {
+  final ItemRoteiro item;
+  final bool analiseCompleta;
+  final int ordemEnvio;
+  final String? aviso;
+
+  const _ItemRevisaoLote({
+    required this.item,
+    required this.analiseCompleta,
+    required this.ordemEnvio,
+    this.aviso,
+  });
+}
+
+class _RevisarLoteCapturasScreen extends StatefulWidget {
+  final String loteId;
+
+  const _RevisarLoteCapturasScreen({required this.loteId});
+
+  @override
+  State<_RevisarLoteCapturasScreen> createState() =>
+      _RevisarLoteCapturasScreenState();
+}
+
+class _RevisarLoteCapturasScreenState
+    extends State<_RevisarLoteCapturasScreen> {
+  final Set<String> _itensDestacados = {};
+  String? _roteiroDestinoId;
+  List<_ItemRevisaoLote>? _itens;
+
+  @override
+  void initState() {
+    super.initState();
+    final fila = FilaAnaliseCapturasService.instance;
+    final lote = fila.lotePorId(widget.loteId);
+    if (lote == null) return;
+
+    final roteiros = StaAppState.instance.roteiros;
+    if (roteiros.any((roteiro) => roteiro.id == lote.roteiroId)) {
+      _roteiroDestinoId = lote.roteiroId;
+    } else if (roteiros.isNotEmpty) {
+      _roteiroDestinoId =
+          (roteiros.where((roteiro) => roteiro.isFavorito).firstOrNull ??
+                  roteiros.first)
+              .id;
+    }
+
+    final moeda = StaAppState.instance.moedaPreferida;
+    final resultados = <_ItemRevisaoLote>[];
+    for (var indice = 0; indice < lote.resultados.length; indice++) {
+      final resultado = lote.resultados[indice];
+      final completo =
+          !resultado.requerRevisao &&
+          resultado.completudeDados.trim().toLowerCase() == 'completo';
+      final item = ItemRoteiro(
+        id: resultado.itemSalvoId?.trim().isNotEmpty == true
+            ? resultado.itemSalvoId!.trim()
+            : 'ia-${lote.id}-$indice',
+        roteiroId: '',
+        categoria: resultado.categoria,
+        nome: resultado.nome,
+        subtitulo: resultado.subtitulo,
+        localNome: resultado.localNome,
+        bairroOuRegiao: resultado.bairroOuRegiao.isNotEmpty
+            ? resultado.bairroOuRegiao
+            : 'A confirmar',
+        endereco: resultado.endereco,
+        latitude: 0,
+        longitude: 0,
+        diaPrevisto: 1,
+        horarioInicio: '12:30',
+        duracaoMinutos: 60,
+        precoEstimado: resultado.precoEstimado,
+        moeda: resultado.moeda,
+        precoEmReais: moeda.converterParaReais(resultado.precoEstimado),
+        pagoAntecipadamente: false,
+        codigoReserva: resultado.veioDaApi
+            ? 'IA-${resultado.modeloEfetivo ?? 'API'}'
+            : 'IA-LOCAL',
+        status: 'Desejado',
+        prioridade: 1,
+        avaliacao: 0,
+        linkExterno: '',
+        tags: [
+          'Digitalizado',
+          'GALERIA',
+          resultado.categoria.label,
+          if (resultado.veioDaApi) 'IA',
+        ],
+        comentario: resultado.comentario,
+      );
+      resultados.add(
+        _ItemRevisaoLote(
+          item: item,
+          analiseCompleta: completo,
+          ordemEnvio: indice,
+          aviso: resultado.aviso,
+        ),
+      );
+    }
+    resultados.sort((a, b) {
+      if (a.analiseCompleta != b.analiseCompleta) {
+        return a.analiseCompleta ? -1 : 1;
+      }
+      return a.ordemEnvio.compareTo(b.ordemEnvio);
+    });
+    _itens = resultados;
+  }
+
+  void _alternarDestaque(String id) {
+    setState(() {
+      if (!_itensDestacados.add(id)) _itensDestacados.remove(id);
+    });
+  }
+
+  Future<void> _editarItem(_ItemRevisaoLote entrada) async {
+    final atualizado = await editarRegrasItem(context, entrada.item);
+    if (atualizado == null || !mounted) return;
+
+    final state = StaAppState.instance;
+    if (!state.atualizarItemSalvo(atualizado)) {
+      state.adicionarSugestaoGlobal(atualizado);
+    }
+
+    try {
+      await ItemSalvoSyncService.instance.atualizarRegras(
+        itemId: atualizado.id,
+        certeza: atualizado.certeza,
+        requerIngresso: atualizado.requerIngresso,
+        ingressoAdquirido: atualizado.ingressoAdquirido,
+        tipoAgendamento: atualizado.tipoAgendamento,
+        dataFixa: atualizado.dataFixa,
+        horarioFixo: atualizado.horarioInicio,
+        validoDe: atualizado.validoDe,
+        validoAte: atualizado.validoAte,
+      );
+    } catch (erro) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Alterações salvas neste aparelho, mas não sincronizadas: $erro',
+          ),
+        ),
+      );
+    }
+
+    final indice =
+        _itens?.indexWhere((item) => item.item.id == atualizado.id) ?? -1;
+    if (indice < 0) return;
+    setState(() {
+      _itens![indice] = _ItemRevisaoLote(
+        item: atualizado,
+        analiseCompleta: entrada.analiseCompleta,
+        ordemEnvio: entrada.ordemEnvio,
+        aviso: entrada.aviso,
+      );
+    });
+  }
+
+  void _salvar({required bool incluirDestacadosNoRoteiro}) {
+    final lote = FilaAnaliseCapturasService.instance.lotePorId(widget.loteId);
+    final itens = _itens;
+    if (lote == null || itens == null) return;
+
+    final state = StaAppState.instance;
+    final destino = state.roteiros
+        .where((roteiro) => roteiro.id == _roteiroDestinoId)
+        .firstOrNull;
+
+    if (incluirDestacadosNoRoteiro &&
+        (_itensDestacados.isEmpty || destino == null)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            destino == null
+                ? 'Escolha um roteiro para incluir os itens destacados.'
+                : 'Destaque pelo menos um item para incluí-lo no roteiro.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    for (final entrada in itens.reversed) {
+      final item = entrada.item;
+      if (incluirDestacadosNoRoteiro &&
+          _itensDestacados.contains(item.id) &&
+          destino != null) {
+        state.incluirItemNoRoteiro(
+          destino.id,
+          ItemRoteiro(
+            id: item.id,
+            roteiroId: destino.id,
+            categoria: item.categoria,
+            nome: item.nome,
+            subtitulo: item.subtitulo,
+            localNome: item.localNome,
+            bairroOuRegiao: item.bairroOuRegiao,
+            endereco: item.endereco,
+            latitude: item.latitude,
+            longitude: item.longitude,
+            diaPrevisto: item.diaPrevisto,
+            horarioInicio: item.horarioInicio,
+            duracaoMinutos: item.duracaoMinutos,
+            precoEstimado: item.precoEstimado,
+            moeda: item.moeda,
+            precoEmReais: item.precoEmReais,
+            pagoAntecipadamente: item.pagoAntecipadamente,
+            codigoReserva: item.codigoReserva,
+            status: item.certeza ? 'Confirmado' : 'Desejado',
+            prioridade: item.prioridade,
+            avaliacao: item.avaliacao,
+            linkExterno: item.linkExterno,
+            tags: item.tags,
+            comentario: item.comentario,
+            certeza: item.certeza,
+            requerIngresso: item.requerIngresso,
+            ingressoAdquirido: item.ingressoAdquirido,
+            tipoAgendamento: item.tipoAgendamento,
+            dataFixa: item.dataFixa,
+            validoDe: item.validoDe,
+            validoAte: item.validoAte,
+          ),
+        );
+      } else {
+        state.adicionarSugestaoGlobal(item);
+      }
+    }
+
+    FilaAnaliseCapturasService.instance.marcarResultadosRevisados(lote.id);
+    Navigator.of(context).pop(
+      incluirDestacadosNoRoteiro
+          ? 'Itens destacados incluídos em "${destino!.titulo}"; os demais ficaram como sugestões.'
+          : 'Resultados salvos como sugestões.',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lote = FilaAnaliseCapturasService.instance.lotePorId(widget.loteId);
+    final itens = _itens;
+    final roteiros = StaAppState.instance.roteiros;
+    final completos =
+        itens?.where((item) => item.analiseCompleta).toList() ?? [];
+    final parciais =
+        itens?.where((item) => !item.analiseCompleta).toList() ?? [];
+
+    Widget secao(String titulo, List<_ItemRevisaoLote> lista) {
+      if (lista.isEmpty) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+            child: Text(
+              '$titulo (${lista.length})',
+              style: TextStyle(
+                color: AppColors.activePrimary,
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          for (final entrada in lista)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+              child: Material(
+                color: _itensDestacados.contains(entrada.item.id)
+                    ? AppColors.tealPrimary.withValues(alpha: 0.12)
+                    : AppColors.cardSurface,
+                borderRadius: BorderRadius.circular(16),
+                child: InkWell(
+                  onTap: () => _alternarDestaque(entrada.item.id),
+                  borderRadius: BorderRadius.circular(16),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: _itensDestacados.contains(entrada.item.id)
+                            ? AppColors.activePrimary
+                            : AppColors.borderSubtle,
+                        width: _itensDestacados.contains(entrada.item.id)
+                            ? 2
+                            : 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          entrada.item.categoria.icon,
+                          color: AppColors.activePrimary,
+                          size: 21,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                entrada.item.nome,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: AppColors.textDark,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                entrada.item.bairroOuRegiao,
+                                style: TextStyle(
+                                  color: AppColors.textDark.withValues(
+                                    alpha: 0.7,
+                                  ),
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                              if (entrada.aviso != null &&
+                                  entrada.aviso!.trim().isNotEmpty)
+                                Text(
+                                  entrada.aviso!,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: AppColors.coralAction,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          tooltip: 'Editar certeza, ingresso e datas',
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 36,
+                            height: 36,
+                          ),
+                          onPressed: () => _editarItem(entrada),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          color: AppColors.activePrimary,
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          _itensDestacados.contains(entrada.item.id)
+                              ? Icons.auto_awesome_rounded
+                              : Icons.circle_outlined,
+                          color: _itensDestacados.contains(entrada.item.id)
+                              ? AppColors.activePrimary
+                              : AppColors.borderSubtle,
+                          size: 22,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: AppColors.backgroundCreme,
+      appBar: AppBar(
+        backgroundColor: AppColors.backgroundCreme,
+        title: Text(
+          lote == null
+              ? 'Resultados da análise'
+              : 'Revisar ${lote.totalImagens} imagens',
+        ),
+      ),
+      body: lote == null
+          ? const Center(child: Text('Este lote não está mais disponível.'))
+          : itens == null
+          ? const Center(child: CircularProgressIndicator())
+          : SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                    child: Text(
+                      '${_itensDestacados.length} destacado(s) · os destacados entram no roteiro; os demais ficam como sugestões.',
+                      style: TextStyle(
+                        color: AppColors.textDark.withValues(alpha: 0.72),
+                      ),
+                    ),
+                  ),
+                  if (roteiros.isNotEmpty)
+                    SizedBox(
+                      height: 48,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        children: roteiros.map((roteiro) {
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(
+                                roteiro.isFavorito
+                                    ? '★ ${roteiro.titulo}'
+                                    : roteiro.titulo,
+                              ),
+                              selected: roteiro.id == _roteiroDestinoId,
+                              onSelected: (_) => setState(
+                                () => _roteiroDestinoId = roteiro.id,
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  Expanded(
+                    child: itens.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                lote.mensagemErro ?? 'A análise não retornou itens. Você pode tentar novamente com outras imagens.',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          )
+                        : ListView(
+                            padding: const EdgeInsets.only(bottom: 14),
+                            children: [
+                              secao('Análise completa', completos),
+                              secao('Precisa de revisão', parciais),
+                            ],
+                          ),
+                  ),
+                  SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () =>
+                                  _salvar(incluirDestacadosNoRoteiro: false),
+                              child: const Text('Só sugestões'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            flex: 2,
+                            child: FilledButton(
+                              onPressed: () =>
+                                  _salvar(incluirDestacadosNoRoteiro: true),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppColors.activeAction,
+                              ),
+                              child: const Text('Incluir destacados'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+Future<ItemRoteiro?> editarRegrasItem(BuildContext context, ItemRoteiro item) {
+  return showModalBottomSheet<ItemRoteiro>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => EditorRegrasItemSheet(item: item),
+  );
+}
+
+class EditorRegrasItemSheet extends StatefulWidget {
+  final ItemRoteiro item;
+
+  const EditorRegrasItemSheet({super.key, required this.item});
+
+  @override
+  State<EditorRegrasItemSheet> createState() => _EditorRegrasItemSheetState();
+}
+
+class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
+  late bool _certeza;
+  late bool _requerIngresso;
+  late bool _ingressoAdquirido;
+  late TipoAgendamentoItem _tipo;
+  DateTime? _dataFixa;
+  DateTime? _validoDe;
+  DateTime? _validoAte;
+  late String _horario;
+  String? _erro;
+
+  @override
+  void initState() {
+    super.initState();
+    final item = widget.item;
+    _certeza = item.certeza;
+    _requerIngresso = item.requerIngresso;
+    _ingressoAdquirido = item.ingressoAdquirido;
+    _tipo = item.tipoAgendamento;
+    _dataFixa = item.dataFixa;
+    _validoDe = item.validoDe;
+    _validoAte = item.validoAte;
+    _horario = item.horarioInicio;
+  }
+
+  DateTime _somenteData(DateTime data) =>
+      DateTime(data.year, data.month, data.day);
+
+  String _formatarData(DateTime? data) {
+    if (data == null) return 'Escolher data';
+    final dia = data.day.toString().padLeft(2, '0');
+    final mes = data.month.toString().padLeft(2, '0');
+    return '$dia/$mes/${data.year}';
+  }
+
+  Future<void> _selecionarData({required bool inicioJanela}) async {
+    final inicial = inicioJanela
+        ? _validoDe
+        : _tipo == TipoAgendamentoItem.dataFixa
+        ? _dataFixa
+        : _validoAte;
+    final selecionada = await showDatePicker(
+      context: context,
+      initialDate: inicial ?? DateTime.now(),
+      firstDate: DateTime(1900),
+      lastDate: DateTime(2100),
+      helpText: _tipo == TipoAgendamentoItem.dataFixa
+          ? 'Data marcada'
+          : inicioJanela
+          ? 'Início da validade'
+          : 'Fim da validade',
+    );
+    if (selecionada == null || !mounted) return;
+    setState(() {
+      if (_tipo == TipoAgendamentoItem.dataFixa) {
+        _dataFixa = _somenteData(selecionada);
+      } else if (inicioJanela) {
+        _validoDe = _somenteData(selecionada);
+      } else {
+        _validoAte = _somenteData(selecionada);
+      }
+      _erro = null;
+    });
+  }
+
+  Future<void> _selecionarHorario() async {
+    final partes = _horario.split(':');
+    final hora = int.tryParse(partes.firstOrNull ?? '') ?? 12;
+    final minuto = partes.length > 1 ? int.tryParse(partes[1]) ?? 0 : 0;
+    final selecionado = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: hora.clamp(0, 23).toInt(),
+        minute: minuto.clamp(0, 59).toInt(),
+      ),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: child ?? const SizedBox.shrink(),
+      ),
+    );
+    if (selecionado == null || !mounted) return;
+    setState(() {
+      _horario =
+          '${selecionado.hour.toString().padLeft(2, '0')}:${selecionado.minute.toString().padLeft(2, '0')}';
+    });
+  }
+
+  void _salvar() {
+    if (_tipo == TipoAgendamentoItem.dataFixa && _dataFixa == null) {
+      setState(() => _erro = 'Escolha a data marcada para este item.');
+      return;
+    }
+    if (_tipo == TipoAgendamentoItem.janelaValidade &&
+        (_validoDe == null || _validoAte == null)) {
+      setState(() => _erro = 'Informe o início e o fim da validade.');
+      return;
+    }
+    if (_tipo == TipoAgendamentoItem.janelaValidade &&
+        _validoAte!.isBefore(_validoDe!)) {
+      setState(() => _erro = 'O fim da validade precisa ser depois do início.');
+      return;
+    }
+
+    final item = widget.item;
+    Navigator.of(context).pop(
+      ItemRoteiro(
+        id: item.id,
+        roteiroId: item.roteiroId,
+        categoria: item.categoria,
+        nome: item.nome,
+        subtitulo: item.subtitulo,
+        localNome: item.localNome,
+        bairroOuRegiao: item.bairroOuRegiao,
+        endereco: item.endereco,
+        latitude: item.latitude,
+        longitude: item.longitude,
+        diaPrevisto: item.diaPrevisto,
+        horarioInicio: _horario,
+        duracaoMinutos: item.duracaoMinutos,
+        precoEstimado: item.precoEstimado,
+        moeda: item.moeda,
+        precoEmReais: item.precoEmReais,
+        pagoAntecipadamente: item.pagoAntecipadamente,
+        codigoReserva: item.codigoReserva,
+        status: item.status,
+        prioridade: item.prioridade,
+        avaliacao: item.avaliacao,
+        linkExterno: item.linkExterno,
+        tags: item.tags,
+        comentario: item.comentario,
+        certeza: _certeza,
+        requerIngresso: _requerIngresso,
+        ingressoAdquirido: _requerIngresso && _ingressoAdquirido,
+        tipoAgendamento: _tipo,
+        dataFixa: _tipo == TipoAgendamentoItem.dataFixa ? _dataFixa : null,
+        validoDe: _tipo == TipoAgendamentoItem.janelaValidade
+            ? _validoDe
+            : null,
+        validoAte: _tipo == TipoAgendamentoItem.janelaValidade
+            ? _validoAte
+            : null,
+      ),
+    );
+  }
+
+  Widget _linhaData(String titulo, DateTime? data, VoidCallback acao) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(
+        Icons.calendar_month_outlined,
+        color: AppColors.activePrimary,
+      ),
+      title: Text(titulo, style: const TextStyle(color: AppColors.textDark)),
+      subtitle: Text(_formatarData(data)),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: acao,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final alturaMaxima = MediaQuery.of(context).size.height * 0.88;
+    return SafeArea(
+      top: false,
+      child: Container(
+        constraints: BoxConstraints(maxHeight: alturaMaxima),
+        decoration: const BoxDecoration(
+          color: AppColors.cardSurface,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        ),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            18,
+            20,
+            20 + MediaQuery.of(context).viewInsets.bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Regras do item',
+                      style: TextStyle(
+                        color: AppColors.activePrimary,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              Text(
+                widget.item.nome,
+                style: const TextStyle(
+                  color: AppColors.textDark,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'É certeza que vou',
+                  style: TextStyle(color: AppColors.textDark),
+                ),
+                subtitle: const Text(
+                  'Inclua este item em todo roteiro compatível.',
+                ),
+                value: _certeza,
+                onChanged: (valor) => setState(() => _certeza = valor),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Precisa de ingresso ou reserva',
+                  style: TextStyle(color: AppColors.textDark),
+                ),
+                value: _requerIngresso,
+                onChanged: (valor) => setState(() {
+                  _requerIngresso = valor;
+                  if (!valor) _ingressoAdquirido = false;
+                }),
+              ),
+              if (_requerIngresso)
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Já adquiri o ingresso/reserva',
+                    style: TextStyle(color: AppColors.textDark),
+                  ),
+                  value: _ingressoAdquirido,
+                  onChanged: (valor) =>
+                      setState(() => _ingressoAdquirido = valor),
+                ),
+              const SizedBox(height: 6),
+              const Text(
+                'Agendamento',
+                style: TextStyle(
+                  color: AppColors.textDark,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children:
+                    [
+                          (TipoAgendamentoItem.livre, 'Livre'),
+                          (TipoAgendamentoItem.dataFixa, 'Data marcada'),
+                          (
+                            TipoAgendamentoItem.janelaValidade,
+                            'Janela de validade',
+                          ),
+                        ]
+                        .map(
+                          (opcao) => ChoiceChip(
+                            label: Text(opcao.$2),
+                            selected: _tipo == opcao.$1,
+                            onSelected: (_) => setState(() {
+                              _tipo = opcao.$1;
+                              _erro = null;
+                            }),
+                          ),
+                        )
+                        .toList(),
+              ),
+              if (_tipo == TipoAgendamentoItem.dataFixa) ...[
+                _linhaData(
+                  'Data marcada',
+                  _dataFixa,
+                  () => _selecionarData(inicioJanela: false),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    Icons.schedule_rounded,
+                    color: AppColors.activePrimary,
+                  ),
+                  title: const Text(
+                    'Horário de entrada/início',
+                    style: TextStyle(color: AppColors.textDark),
+                  ),
+                  subtitle: Text(_horario),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _selecionarHorario,
+                ),
+              ],
+              if (_tipo == TipoAgendamentoItem.janelaValidade) ...[
+                _linhaData(
+                  'Válido a partir de',
+                  _validoDe,
+                  () => _selecionarData(inicioJanela: true),
+                ),
+                _linhaData(
+                  'Válido até',
+                  _validoAte,
+                  () => _selecionarData(inicioJanela: false),
+                ),
+              ],
+              if (_erro != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  _erro!,
+                  style: const TextStyle(
+                    color: AppColors.coralAction,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Cancelar'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton(
+                      onPressed: _salvar,
+                      child: const Text('Salvar no item'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class HomeRoteirosScreen extends StatefulWidget {
   const HomeRoteirosScreen({super.key});
 
@@ -271,6 +1273,13 @@ class HomeRoteirosScreen extends StatefulWidget {
 }
 
 class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
+  bool _mostrarItensSalvos = false;
+
+  void _alternarVisaoInicial() {
+    HapticFeedback.selectionClick();
+    setState(() => _mostrarItensSalvos = !_mostrarItensSalvos);
+  }
+
   void _toggleFavorito(String id) {
     HapticFeedback.lightImpact();
     StaAppState.instance.alternarFavorito(id);
@@ -335,8 +1344,9 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
           final regiao = it.bairroOuRegiao.trim().isEmpty
               ? ''
               : ' (${it.bairroOuRegiao.trim()})';
-          final hora =
-              it.horarioInicio.trim().isEmpty ? '' : ' · ${it.horarioInicio}';
+          final hora = it.horarioInicio.trim().isEmpty
+              ? ''
+              : ' · ${it.horarioInicio}';
           buffer.writeln(
             '- Dia ${it.diaPrevisto}: ${it.nome}$regiao [${it.categoria.label}]$hora',
           );
@@ -350,12 +1360,16 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
     Offset? anchorGlobalPosition,
   ) {
     HapticFeedback.selectionClick();
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
     final size = overlay?.size ?? MediaQuery.of(context).size;
 
     const menuWidth = 316.0;
     final left = anchorGlobalPosition != null
-        ? (anchorGlobalPosition.dx - 8).clamp(16.0, size.width - menuWidth - 16.0)
+        ? (anchorGlobalPosition.dx - 8).clamp(
+            16.0,
+            size.width - menuWidth - 16.0,
+          )
         : 20.0;
     final top = anchorGlobalPosition != null
         ? (anchorGlobalPosition.dy + 56).clamp(16.0, size.height - 340.0)
@@ -488,8 +1502,9 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                                   ),
                                   Icon(
                                     Icons.chevron_right_rounded,
-                                    color: AppColors.textDark
-                                        .withValues(alpha: 0.45),
+                                    color: AppColors.textDark.withValues(
+                                      alpha: 0.45,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -506,7 +1521,10 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
         );
       },
       transitionBuilder: (context, anim, _, child) {
-        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        final curved = CurvedAnimation(
+          parent: anim,
+          curve: Curves.easeOutCubic,
+        );
         return FadeTransition(
           opacity: curved,
           child: ScaleTransition(
@@ -669,8 +1687,8 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
           ),
         )
         .then((_) {
-      if (mounted) setState(() {});
-    });
+          if (mounted) setState(() {});
+        });
   }
 
   Future<void> _abrirIncluirItem(RoteiroModel? roteiroAtual) async {
@@ -696,14 +1714,222 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
     }
   }
 
+  Future<void> _salvarRegrasItemSalvo(ItemRoteiro item) async {
+    StaAppState.instance.atualizarItemSalvo(item);
+    try {
+      await ItemSalvoSyncService.instance.atualizarRegras(
+        itemId: item.id,
+        certeza: item.certeza,
+        requerIngresso: item.requerIngresso,
+        ingressoAdquirido: item.ingressoAdquirido,
+        tipoAgendamento: item.tipoAgendamento,
+        dataFixa: item.dataFixa,
+        horarioFixo: item.horarioInicio,
+        validoDe: item.validoDe,
+        validoAte: item.validoAte,
+      );
+    } catch (erro) {
+      debugPrint('Regra salva localmente; sincronização falhou: $erro');
+    }
+  }
+
+  Future<void> _abrirDetalheItemSalvo(ItemRoteiro item) async {
+    HapticFeedback.selectionClick();
+    var itemAtual = item;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.cardSurface,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          void atualizar(
+            ItemRoteiro atualizado, {
+            bool sincronizarRegras = true,
+          }) {
+            setSheetState(() => itemAtual = atualizado);
+            if (sincronizarRegras) {
+              unawaited(_salvarRegrasItemSalvo(atualizado));
+            } else {
+              StaAppState.instance.atualizarItemSalvo(atualizado);
+            }
+          }
+
+          final local = itemAtual.endereco.trim().isNotEmpty
+              ? itemAtual.endereco.trim()
+              : itemAtual.bairroOuRegiao.trim().isNotEmpty
+              ? itemAtual.bairroOuRegiao.trim()
+              : itemAtual.localNome.trim();
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              16,
+              24,
+              24 + MediaQuery.of(context).viewInsets.bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 18),
+                    decoration: BoxDecoration(
+                      color: AppColors.borderSubtle,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Icon(
+                      itemAtual.categoria.icon,
+                      color: AppColors.activePrimary,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      itemAtual.categoria.label,
+                      style: TextStyle(
+                        color: AppColors.activePrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: 'Fechar',
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  itemAtual.nome,
+                  style: const TextStyle(
+                    color: AppColors.textDark,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (itemAtual.subtitulo.trim().isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    itemAtual.subtitulo,
+                    style: TextStyle(
+                      color: AppColors.textDark.withValues(alpha: 0.72),
+                      fontSize: 15,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+                if (local.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.location_on_outlined,
+                        color: AppColors.activePrimary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          local,
+                          style: const TextStyle(color: AppColors.textDark),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (itemAtual.comentario.trim().isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.backgroundCreme,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: AppColors.borderSubtle),
+                    ),
+                    child: Text(itemAtual.comentario),
+                  ),
+                ],
+                const SizedBox(height: 20),
+                Text(
+                  'SEU PLANO',
+                  style: TextStyle(
+                    color: AppColors.activePrimary,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    _DestaqueItemSalvo(
+                      titulo: 'Imprescindível',
+                      icone: Icons.star_rounded,
+                      ativo: itemAtual.certeza,
+                      onTap: () {
+                        final certeza = !itemAtual.certeza;
+                        atualizar(
+                          itemAtual.copyWith(
+                            certeza: certeza,
+                            status: certeza ? 'Imprescindível' : 'Desejado',
+                          ),
+                        );
+                      },
+                    ),
+                    _DestaqueItemSalvo(
+                      titulo: 'Ingresso necessário',
+                      icone: Icons.confirmation_number_outlined,
+                      ativo: itemAtual.requerIngresso,
+                      onTap: () {
+                        final requer = !itemAtual.requerIngresso;
+                        atualizar(
+                          itemAtual.copyWith(
+                            requerIngresso: requer,
+                            ingressoAdquirido:
+                                requer && itemAtual.ingressoAdquirido,
+                          ),
+                        );
+                      },
+                    ),
+                    _DestaqueItemSalvo(
+                      titulo: itemAtual.pagoAntecipadamente
+                          ? 'Pago · tocar para desfazer'
+                          : 'Pago',
+                      icone: Icons.payments_outlined,
+                      ativo: itemAtual.pagoAntecipadamente,
+                      onTap: () => atualizar(
+                        itemAtual.copyWith(
+                          pagoAntecipadamente: !itemAtual.pagoAntecipadamente,
+                        ),
+                        sincronizarRegras: false,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _abrirConfiguracoes() async {
     HapticFeedback.lightImpact();
     await Future<void>.delayed(const Duration(milliseconds: 110));
     if (!mounted) return;
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => const ConfiguracoesScreen(),
-      ),
+      MaterialPageRoute<void>(builder: (_) => const ConfiguracoesScreen()),
     );
     if (mounted) setState(() {});
   }
@@ -839,7 +2065,8 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                         StaAppState.instance.roteiros.insert(
                           0,
                           RoteiroModel(
-                            id: DateTime.now().millisecondsSinceEpoch.toString(),
+                            id: DateTime.now().millisecondsSinceEpoch
+                                .toString(),
                             titulo: nome,
                             dias: diasSelecionados,
                             isFavorito: StaAppState.instance.roteiros.isEmpty,
@@ -873,6 +2100,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
       animation: StaAppState.instance,
       builder: (context, _) {
         final roteiros = StaAppState.instance.roteiros;
+        final itensSalvos = StaAppState.instance.itensSalvos;
         final roteiroAtual = roteiros.isNotEmpty ? roteiros.first : null;
 
         return Scaffold(
@@ -897,71 +2125,104 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                           ),
                         ),
                       ),
-                      _ProfileTopButton(
-                        onTap: _abrirConfiguracoes,
+                      _AlternarVisaoInicial(
+                        mostraItens: _mostrarItensSalvos,
+                        onTap: _alternarVisaoInicial,
                       ),
+                      const SizedBox(width: 10),
+                      _ProfileTopButton(onTap: _abrirConfiguracoes),
                     ],
                   ),
                 ),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(24, 4, 24, 10),
-                    child: roteiros.isEmpty
-                        ? Center(
-                            child: Container(
-                              padding: const EdgeInsets.all(24),
-                              decoration: BoxDecoration(
-                                color: AppColors.cardSurface,
-                                borderRadius: BorderRadius.circular(28),
-                                border: Border.all(
-                                  color: AppColors.borderSubtle,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 360),
+                      reverseDuration: const Duration(milliseconds: 260),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, animation) => FadeTransition(
+                        opacity: animation,
+                        child: ScaleTransition(
+                          scale: Tween<double>(
+                            begin: 0.97,
+                            end: 1,
+                          ).animate(animation),
+                          child: child,
+                        ),
+                      ),
+                      child: _mostrarItensSalvos
+                          ? itensSalvos.isEmpty
+                                ? _EstadoVazioItensSalvos(
+                                    key: const ValueKey('itens-vazios'),
+                                    onCriarRoteiro: _abrirNovoRoteiroSheet,
+                                  )
+                                : _ListaItensSalvos(
+                                    key: const ValueKey('itens-salvos'),
+                                    itens: itensSalvos,
+                                    onTapItem: _abrirDetalheItemSalvo,
+                                  )
+                          : roteiros.isEmpty
+                          ? Center(
+                              key: const ValueKey('roteiros-vazios'),
+                              child: Container(
+                                padding: const EdgeInsets.all(24),
+                                decoration: BoxDecoration(
+                                  color: AppColors.cardSurface,
+                                  borderRadius: BorderRadius.circular(28),
+                                  border: Border.all(
+                                    color: AppColors.borderSubtle,
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.explore_off_outlined,
+                                      size: 40,
+                                      color: AppColors.activePrimary,
+                                    ),
+                                    const SizedBox(height: 12),
+                                    const Text(
+                                      'Nenhum roteiro ativo no baralho',
+                                      style: TextStyle(
+                                        color: AppColors.textDark,
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'Crie um novo roteiro para começar. Seus itens individuais continuam salvos.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: AppColors.textDark.withValues(
+                                          alpha: 0.68,
+                                        ),
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.explore_off_outlined,
-                                    size: 40,
-                                    color: AppColors.activePrimary,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  const Text(
-                                    'Nenhum roteiro ativo no baralho',
-                                    style: TextStyle(
-                                      color: AppColors.textDark,
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Crie um novo roteiro para começar. Seus itens individuais continuam salvos.',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: AppColors.textDark
-                                          .withValues(alpha: 0.68),
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                            )
+                          : LayoutBuilder(
+                              builder: (context, constraints) {
+                                return _DeckRoteiros(
+                                  key: const ValueKey('baralho-roteiros'),
+                                  roteiros: roteiros,
+                                  cardWidth: constraints.maxWidth,
+                                  cardHeight: constraints.maxHeight,
+                                  onToggleFavorito: _toggleFavorito,
+                                  onShareRoteiro: _abrirMenuCompartilhamento,
+                                  onSwipeComplete: _passarParaProximo,
+                                  onTapCard: () =>
+                                      _abrirDetalhesRoteiro(roteiroAtual!),
+                                );
+                              },
                             ),
-                          )
-                        : LayoutBuilder(
-                            builder: (context, constraints) {
-                              return _DeckRoteiros(
-                                roteiros: roteiros,
-                                cardWidth: constraints.maxWidth,
-                                cardHeight: constraints.maxHeight,
-                                onToggleFavorito: _toggleFavorito,
-                                onShareRoteiro: _abrirMenuCompartilhamento,
-                                onSwipeComplete: _passarParaProximo,
-                                onTapCard: () =>
-                                    _abrirDetalhesRoteiro(roteiroAtual!),
-                              );
-                            },
-                          ),
+                    ),
                   ),
                 ),
                 Padding(
@@ -1000,6 +2261,391 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
   }
 }
 
+class _AlternarVisaoInicial extends StatelessWidget {
+  final bool mostraItens;
+  final VoidCallback onTap;
+
+  const _AlternarVisaoInicial({required this.mostraItens, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final destino = mostraItens ? 'roteiros' : 'itens salvos';
+    return Tooltip(
+      message: 'Ver $destino',
+      child: Material(
+        color: AppColors.cardSurface,
+        shape: CircleBorder(
+          side: const BorderSide(color: AppColors.borderSubtle),
+        ),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 48,
+            height: 48,
+            child: Icon(
+              Icons.swap_horiz_rounded,
+              semanticLabel: 'Alternar entre roteiros e itens salvos',
+              color: AppColors.activePrimary,
+              size: 26,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EstadoVazioItensSalvos extends StatelessWidget {
+  final VoidCallback onCriarRoteiro;
+
+  const _EstadoVazioItensSalvos({super.key, required this.onCriarRoteiro});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 700, maxHeight: 540),
+        child: Material(
+          color: AppColors.cardSurface,
+          borderRadius: BorderRadius.circular(32),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onCriarRoteiro,
+            child: Ink(
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFFE1F0EC), Color(0xFFFCF9F2)],
+                ),
+                border: Border.all(color: AppColors.borderSubtle),
+                borderRadius: BorderRadius.circular(32),
+              ),
+              child: Stack(
+                children: [
+                  Positioned(
+                    top: 20,
+                    right: 22,
+                    child: Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 92,
+                      color: AppColors.activeHighlight.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  Positioned(
+                    left: 12,
+                    bottom: 14,
+                    child: Icon(
+                      Icons.public_rounded,
+                      size: 150,
+                      color: AppColors.activePrimary.withValues(alpha: 0.08),
+                    ),
+                  ),
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.travel_explore_rounded,
+                            size: 64,
+                            color: AppColors.activePrimary,
+                          ),
+                          const SizedBox(height: 18),
+                          const Text(
+                            'Suas ideias de viagem começam aqui',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: AppColors.textDark,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Crie seu primeiro roteiro ou salve lugares e experiências para organizar depois.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: AppColors.textDark.withValues(alpha: 0.7),
+                              fontSize: 15,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: AppColors.activeAction,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 22,
+                                vertical: 13,
+                              ),
+                              child: Text(
+                                'Criar meu primeiro roteiro',
+                                style: TextStyle(
+                                  color: AppColors.textDark,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ListaItensSalvos extends StatelessWidget {
+  final List<ItemRoteiro> itens;
+  final ValueChanged<ItemRoteiro> onTapItem;
+
+  const _ListaItensSalvos({
+    super.key,
+    required this.itens,
+    required this.onTapItem,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      key: key,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 2, 4, 14),
+          child: Text(
+            'Itens salvos (${itens.length})',
+            style: const TextStyle(
+              color: AppColors.textDark,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final colunas = constraints.maxWidth >= 1050
+                  ? 3
+                  : constraints.maxWidth >= 640
+                  ? 2
+                  : 1;
+              return GridView.builder(
+                padding: const EdgeInsets.only(bottom: 8),
+                itemCount: itens.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: colunas,
+                  mainAxisExtent: 174,
+                  crossAxisSpacing: 14,
+                  mainAxisSpacing: 14,
+                ),
+                itemBuilder: (context, index) => _ItemSalvoHomeCard(
+                  item: itens[index],
+                  onTap: () => onTapItem(itens[index]),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ItemSalvoHomeCard extends StatelessWidget {
+  final ItemRoteiro item;
+  final VoidCallback onTap;
+
+  const _ItemSalvoHomeCard({required this.item, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final local = item.endereco.trim().isNotEmpty
+        ? item.endereco.trim()
+        : item.bairroOuRegiao.trim().isNotEmpty
+        ? item.bairroOuRegiao.trim()
+        : item.localNome.trim();
+    return Material(
+      color: AppColors.cardSurface,
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppColors.borderSubtle),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(item.categoria.icon, color: AppColors.activePrimary),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      item.categoria.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AppColors.textDark.withValues(alpha: 0.68),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (item.certeza)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.activeHighlight.withValues(
+                          alpha: 0.35,
+                        ),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Text(
+                        'Imprescindível',
+                        style: TextStyle(
+                          color: AppColors.textDark,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 11),
+              Text(
+                item.nome,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppColors.textDark,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  height: 1.15,
+                ),
+              ),
+              if (item.subtitulo.trim().isNotEmpty) ...[
+                const SizedBox(height: 5),
+                Text(
+                  item.subtitulo,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppColors.textDark.withValues(alpha: 0.72),
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+              const Spacer(),
+              if (local.isNotEmpty)
+                Row(
+                  children: [
+                    Icon(
+                      Icons.location_on_outlined,
+                      size: 17,
+                      color: AppColors.activePrimary,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        local,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.68),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DestaqueItemSalvo extends StatelessWidget {
+  final String titulo;
+  final IconData icone;
+  final bool ativo;
+  final VoidCallback onTap;
+
+  const _DestaqueItemSalvo({
+    required this.titulo,
+    required this.icone,
+    required this.ativo,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: ativo
+          ? AppColors.activePrimary.withValues(alpha: 0.14)
+          : AppColors.backgroundCreme,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 54, minWidth: 145),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: ativo ? AppColors.activePrimary : AppColors.borderSubtle,
+              width: ativo ? 2 : 1,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icone,
+                color: ativo ? AppColors.activePrimary : AppColors.textDark,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  titulo,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: ativo ? AppColors.activePrimary : AppColors.textDark,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ============================================================================
 // BARALHO DE ROTEIROS
 // Cartas com altura levemente expandida, centralização vertical e deslocamento
@@ -1011,7 +2657,7 @@ class _DeckRoteiros extends StatefulWidget {
   final double cardHeight; // área disponível (altura)
   final ValueChanged<String> onToggleFavorito;
   final void Function(RoteiroModel roteiro, Offset? anchorGlobalPosition)
-      onShareRoteiro;
+  onShareRoteiro;
   final VoidCallback onSwipeComplete;
   final VoidCallback onTapCard;
 
@@ -1035,7 +2681,8 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
   // ---- Ajustes de sensação (mexa aqui primeiro) ---------------------------
   static const int _maxVisible = 4; // 3 cartas visíveis + 1 entrando
   static const double _ladoMaximo = 440.0; // largura máxima do card (px)
-  static const double _aspecto = 1.14; // altura / largura (ligeiramente mais alto)
+  static const double _aspecto =
+      1.14; // altura / largura (ligeiramente mais alto)
   static const double _outFactor = 0.88; // quanto a carta sai (x largura)
   static const double _stepScale = 0.065; // encolhimento por posição
   static const double _stepDx = 22.0; // deslocamento lateral por posição
@@ -1088,7 +2735,8 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
   double _larguraCard() {
     final porLargura = widget.cardWidth;
     final porAltura = (widget.cardHeight - 16.0) / _aspecto;
-    return math.min(math.min(porLargura, porAltura), _ladoMaximo)
+    return math
+        .min(math.min(porLargura, porAltura), _ladoMaximo)
         .clamp(160.0, _ladoMaximo)
         .toDouble();
   }
@@ -1138,8 +2786,9 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
     _soltarPress();
 
     final lado = _larguraCard();
-    final progressDx =
-        (_dragDx * _dir).clamp(0.0, lado * _outFactor).toDouble();
+    final progressDx = (_dragDx * _dir)
+        .clamp(0.0, lado * _outFactor)
+        .toDouble();
     final velocity = (details.primaryVelocity ?? 0.0) * _dir;
 
     final commit =
@@ -1178,9 +2827,9 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
           curve: Curves.easeOutCubic,
         )
         .whenComplete(() {
-      if (!mounted) return;
-      _dragDx = 0.0;
-    });
+          if (!mounted) return;
+          _dragDx = 0.0;
+        });
   }
 
   // ---- Build ----------------------------------------------------------------
@@ -1231,17 +2880,19 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
     // - >1 card: recua levemente para a esquerda conforme há escadinha à direita,
     //   respeitando o espaço lateral disponível para nunca tocar a borda esquerda.
     final visibleCamadas = math.min(n - 1, _maxVisible - 1).toDouble();
-    final maxRecuoSeguro =
-        math.max(0.0, (widget.cardWidth - cardWidth) * 0.5 - 6.0);
-    final dynamicLeftShift =
-        -(visibleCamadas * _stepDx * 0.55).clamp(0.0, maxRecuoSeguro);
+    final maxRecuoSeguro = math.max(
+      0.0,
+      (widget.cardWidth - cardWidth) * 0.5 - 6.0,
+    );
+    final dynamicLeftShift = -(visibleCamadas * _stepDx * 0.55).clamp(
+      0.0,
+      maxRecuoSeguro,
+    );
 
     // Compensação vertical leve para equilibrar a escadinha inferior
     final dynamicTopShift = -(visibleCamadas * _stepDy * 0.35);
 
-    final indices = <int>{
-      for (var i = 0; i < math.min(n, _maxVisible); i++) i,
-    };
+    final indices = <int>{for (var i = 0; i < math.min(n, _maxVisible); i++) i};
 
     final entries = <({int i, double depth, double key, bool moving})>[];
     for (final i in indices) {
@@ -1274,8 +2925,9 @@ class _DeckRoteirosState extends State<_DeckRoteiros>
       final dy = dynamicTopShift + _stepDy * depth - 12.0 * arcT;
 
       final rotZ = moving ? _dir * 0.05 * arc : 0.0;
-      final rotY =
-          moving ? (-arcDx / 900.0).clamp(-0.32, 0.32).toDouble() : 0.0;
+      final rotY = moving
+          ? (-arcDx / 900.0).clamp(-0.32, 0.32).toDouble()
+          : 0.0;
       final rotX = 0.035 * press * front;
       final light = moving ? (arcDx / out).clamp(-1.0, 1.0).toDouble() : 0.0;
 
@@ -1386,23 +3038,27 @@ class _RoteiroHeroCard extends StatelessWidget {
     final shadowFade = 1.0 - 0.55 * depth.clamp(0.0, 1.0).toDouble();
     final k = 0.4 + 0.6 * front;
 
-    final effectiveBase =
-        AppColors.modoDaltonico ? AppColors.cbPrimary : roteiro.corBase;
-    final effectiveOnda1 =
-        AppColors.modoDaltonico ? AppColors.cbWaveDark : roteiro.corOnda1;
-    final effectiveOnda2 =
-        AppColors.modoDaltonico ? AppColors.cbWaveMedium : roteiro.corOnda2;
-    final effectiveOnda3 =
-        AppColors.modoDaltonico ? AppColors.cbWaveLight : roteiro.corOnda3;
+    final effectiveBase = AppColors.modoDaltonico
+        ? AppColors.cbPrimary
+        : roteiro.corBase;
+    final effectiveOnda1 = AppColors.modoDaltonico
+        ? AppColors.cbWaveDark
+        : roteiro.corOnda1;
+    final effectiveOnda2 = AppColors.modoDaltonico
+        ? AppColors.cbWaveMedium
+        : roteiro.corOnda2;
+    final effectiveOnda3 = AppColors.modoDaltonico
+        ? AppColors.cbWaveLight
+        : roteiro.corOnda3;
 
     final bordaEspessura = _escurecer(effectiveBase, 0.22);
     final sombra = _escurecer(effectiveBase, 0.34);
 
     // Esmaecimento até 0.0 na metade do percurso (depth >= 0.5).
-    final double halfWayFade =
-        (1.0 - (depth / 0.5)).clamp(0.0, 1.0).toDouble();
-    final double actionVisibility =
-        (0.90 * halfWayFade).clamp(0.0, 0.90).toDouble();
+    final double halfWayFade = (1.0 - (depth / 0.5)).clamp(0.0, 1.0).toDouble();
+    final double actionVisibility = (0.90 * halfWayFade)
+        .clamp(0.0, 0.90)
+        .toDouble();
 
     return Container(
       width: double.infinity,
@@ -1707,44 +3363,91 @@ class _ProfileTopButtonState extends State<_ProfileTopButton> {
 
   @override
   Widget build(BuildContext context) {
-    final activePrimary = AppColors.activePrimary;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: _PulseScale(
-        hoverZoom: 0.11,
-        pulse: 0.16,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: AppColors.cardSurface,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: _hovered
-                  ? activePrimary.withValues(alpha: 0.45)
-                  : AppColors.borderSubtle,
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: activePrimary.withValues(
-                  alpha: _hovered ? 0.18 : 0.05,
+    return AnimatedBuilder(
+      animation: FilaAnaliseCapturasService.instance,
+      builder: (context, _) {
+        final activePrimary = AppColors.activePrimary;
+        final pendencias = FilaAnaliseCapturasService
+            .instance
+            .quantidadeItensRequerendoRevisao;
+        return MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: _PulseScale(
+            hoverZoom: 0.11,
+            pulse: 0.16,
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: AppColors.cardSurface,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: _hovered
+                      ? activePrimary.withValues(alpha: 0.45)
+                      : AppColors.borderSubtle,
+                  width: 1.2,
                 ),
-                blurRadius: _hovered ? 14 : 6,
-                offset: const Offset(0, 4),
+                boxShadow: [
+                  BoxShadow(
+                    color: activePrimary.withValues(
+                      alpha: _hovered ? 0.18 : 0.05,
+                    ),
+                    blurRadius: _hovered ? 14 : 6,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
               ),
-            ],
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Center(
+                    child: Icon(
+                      Icons.person_outline_rounded,
+                      color: activePrimary,
+                      size: 24,
+                    ),
+                  ),
+                  if (pendencias > 0)
+                    Positioned(
+                      right: -5,
+                      top: -5,
+                      child: Container(
+                        constraints: const BoxConstraints(
+                          minWidth: 19,
+                          minHeight: 19,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.activeAction,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.backgroundCreme,
+                            width: 1.5,
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          pendencias > 99 ? '99+' : '$pendencias',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
-          child: Icon(
-            Icons.person_outline_rounded,
-            color: activePrimary,
-            size: 24,
-          ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -1822,12 +3525,14 @@ class _FavoriteStarButtonState extends State<_FavoriteStarButton> {
   @override
   Widget build(BuildContext context) {
     final v = widget.visibility.clamp(0.0, 0.90).toDouble();
-    final bgAlpha = (widget.isFavorito
+    final bgAlpha =
+        (widget.isFavorito
             ? (_hovered ? 0.24 : 0.17)
             : (_hovered ? 0.18 : 0.10)) *
         v;
-    final baseIconColor =
-        widget.isFavorito ? AppColors.activeHighlight : Colors.white;
+    final baseIconColor = widget.isFavorito
+        ? AppColors.activeHighlight
+        : Colors.white;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -1844,9 +3549,7 @@ class _FavoriteStarButtonState extends State<_FavoriteStarButton> {
             shape: BoxShape.circle,
           ),
           child: Icon(
-            widget.isFavorito
-                ? Icons.star_rounded
-                : Icons.star_border_rounded,
+            widget.isFavorito ? Icons.star_rounded : Icons.star_border_rounded,
             color: baseIconColor.withValues(alpha: v),
             size: 26,
           ),
@@ -1953,10 +3656,7 @@ class _StepperPill extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onTap;
 
-  const _StepperPill({
-    required this.icon,
-    required this.onTap,
-  });
+  const _StepperPill({required this.icon, required this.onTap});
 
   @override
   Widget build(BuildContext context) {

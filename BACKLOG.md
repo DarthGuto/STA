@@ -1,6 +1,6 @@
 # Backlog — STA
 
-Atualizado em 30/11/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api) e o diagnóstico do front-end Flutter.
+Atualizado em 01/12/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api) e o diagnóstico do front-end Flutter.
 
 Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · **P1** inconsistência ou dívida técnica
 
@@ -72,7 +72,8 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 1. [ ] **Pago/exclusão no detalhe não persistem** (`RoteiroDetalheScreen`)
    - Problema: marcar como pago ou remover item altera `widget.roteiro.itens` em memória, sem notificar nem persistir no `StaAppState`.
    - Problema 2: `indexOf(item)` pode retornar -1 (RangeError) se o status de pago for alternado mais de uma vez com o modal aberto, porque `item` aponta para a instância antiga.
-   - Correção: mover as operações para métodos do `StaAppState` e localizar o item por `id`, não por instância.
+   - Problema 3: depois de marcar como pago, o usuário não consegue desfazer a ação sem fechar e abrir o item novamente.
+   - Correção: mover as operações para métodos do `StaAppState`, localizar o item por `id` e permitir alternar pago/não pago sem fechar o detalhe.
 
 2. [ ] **Conversão de moeda errada na captura por imagem** (`IncluirItemScreen._capturarComImagePicker`)
    - Problema: `moedaPreferida.converterParaReais(analise.precoEstimado)` aplica a taxa da moeda preferida do usuário, em vez de converter a partir de `analise.moeda`. Valor em JPY é tratado como BRL.
@@ -89,6 +90,19 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 5. [ ] **Política de rede e perfil de resolução não aplicados**
    - Problema: `PoliticaRedeEnvio.apenasWifi` e `PerfilResolucaoCamera` aparecem na tela e vão como metadado, mas não bloqueiam nem enfileiram o envio, e o perfil não é tratado no fluxo.
    - Correção: aplicar a política antes do envio (enfileirar em stand-by quando restrita) e aplicar o perfil na captura.
+
+6. [ ] **Biblioteca pessoal some após reiniciar o app/API**
+   - Problema observado em 01/12/2026: após reiniciar Flutter e APIs, a conta continuou existindo, mas itens pessoais anteriores deixaram de aparecer; permaneceram sugestões genéricas, novas adições e roteiros.
+   - Correção: localizar a origem dos dados ausentes (storage local por usuário, migração de chave antiga e resposta da API); nunca substituir o estado local por uma resposta vazia/fracassada da API e preservar/restaurar dados anteriores.
+   - **Pronto quando:** itens da conta continuam visíveis depois de reiniciar Flutter e APIs, com a mesma conta, sem misturar conteúdo entre usuários.
+
+7. [ ] **Adicionar ao roteiro não pode marcar o item como certeza**
+   - Problema: o card exibe `status` (“Desejado”/“Confirmado”) e a inclusão manual no roteiro define “Confirmado”, confundindo planejamento no roteiro com a certeza pessoal do usuário.
+   - Correção: a certeza só muda quando o usuário a escolhe explicitamente na edição do item; adicionar ao roteiro não deve alterar essa decisão.
+
+8. [ ] **Editar qualquer item já salvo**
+   - Problema: itens existentes, inclusive itens analisados pela IA, não exibem sempre uma ação de edição acessível.
+   - Correção: disponibilizar o lápis em todos os itens salvos, abrindo a edição do mesmo item e preservando seu ID.
 
 ### 3.2 P1 — Pontos de atenção
 
@@ -109,6 +123,9 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [ ] **Galeria com várias imagens:** aceitar seleção múltipla, mostrar processamento por imagem ou no banner, preservar a ordem de envio e exibir os resultados em dois grupos: primeiro itens completos, depois itens parciais/requerendo revisão; dentro de cada grupo, respeitar a ordem de envio.
 - [ ] **Revisão e destino:** permitir selecionar itens retornados para associar ao roteiro escolhido; itens não selecionados continuam como sugestões globais. Campos confirmados, requisito de ingresso e data/horário devem persistir na entrada correspondente.
 - [ ] **Falha, resultado parcial e nova tentativa:** mostrar o estado real de cada imagem e permitir revisão ou reenvio sem apresentar a prévia local como se fosse resultado da IA; não apagar a mídia original.
+- [ ] **Banner após mover para Stand-by:** a confirmação no rodapé deve desaparecer automaticamente após alguns segundos, sem exigir que o usuário toque em “Desfazer”.
+- [ ] **Reanálise após “Desfazer”:** desfazer deve restaurar o item a um estado em que possa ser analisado novamente, preservando a referência à imagem original e permitindo reenviar sem recriar manualmente a captura.
+- [ ] **Banner não pode cobrir ações fixas:** mensagens de confirmação (por exemplo, “Incluído em ...”) devem respeitar a área ocupada pelos botões inferiores e continuar legíveis sem bloquear nenhuma ação.
 - **Pronto quando:** a câmera permanece pronta para capturas sucessivas; envios individuais e em lote têm feedback claro; resultados completos/parciais aparecem na ordem combinada; e a revisão salva alterações no item global correto.
 
 ---

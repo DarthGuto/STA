@@ -557,6 +557,23 @@ namespace STA.Infrastructure.Migrations
                     b.ToTable("roteiros", (string)null);
                 });
 
+            modelBuilder.Entity("STA.Domain.Entities.EstadoUsuarioApp", b =>
+                {
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("AtualizadoEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("UsuarioId");
+
+                    b.ToTable("estados_usuarios_app", (string)null);
+                });
+
             modelBuilder.Entity("STA.Domain.Entities.Usuario", b =>
                 {
                     b.Property<Guid>("Id")
@@ -660,6 +677,17 @@ namespace STA.Infrastructure.Migrations
                     b.Navigation("JobExtracao");
 
                     b.Navigation("Roteiro");
+                });
+
+            modelBuilder.Entity("STA.Domain.Entities.EstadoUsuarioApp", b =>
+                {
+                    b.HasOne("STA.Domain.Entities.Usuario", "Usuario")
+                        .WithOne("EstadoApp")
+                        .HasForeignKey("STA.Domain.Entities.EstadoUsuarioApp", "UsuarioId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Usuario");
                 });
 
             modelBuilder.Entity("STA.Domain.Entities.ItemSalvo", b =>
@@ -773,6 +801,8 @@ namespace STA.Infrastructure.Migrations
 
             modelBuilder.Entity("STA.Domain.Entities.Usuario", b =>
                 {
+                    b.Navigation("EstadoApp");
+
                     b.Navigation("ItensSalvos");
 
                     b.Navigation("LotesAnaliseImagem");

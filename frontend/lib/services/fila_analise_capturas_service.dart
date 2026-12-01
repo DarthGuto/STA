@@ -1,0 +1,376 @@
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:flutter/foundation.dart';
+import 'package:frontend/main.dart';
+import 'package:frontend/services/captura_ia_service.dart';
+import 'package:frontend/state/app_state.dart';
+
+/// Estado atual de um lote enviado para análise.
+enum StatusLoteCapturas { aguardando, processando, concluido, falha }
+
+/// Informações disponíveis para a interface acompanhar um lote.
+@immutable
+class LoteCapturasEmFila {
+  final String id;
+  final String roteiroId;
+  final String origem;
+  final int totalImagens;
+  final StatusLoteCapturas status;
+  final List<ResultadoAnaliseCaptura> resultados;
+  final ProgressoAnaliseImagem? progresso;
+  final String? mensagemErro;
+  final DateTime criadoEm;
+  final DateTime? concluidoEm;
+  final bool resultadosRevisados;
+
+  LoteCapturasEmFila({
+    required this.id,
+    required this.roteiroId,
+    this.origem = 'GALERIA',
+    required this.totalImagens,
+    required this.status,
+    required List<ResultadoAnaliseCaptura> resultados,
+    required this.criadoEm,
+    this.progresso,
+    this.mensagemErro,
+    this.concluidoEm,
+    this.resultadosRevisados = false,
+  }) : resultados = List.unmodifiable(resultados);
+
+  bool get estaAtivo =>
+      status == StatusLoteCapturas.aguardando ||
+      status == StatusLoteCapturas.processando;
+
+  bool get estaConcluido =>
+      status == StatusLoteCapturas.concluido ||
+      status == StatusLoteCapturas.falha;
+
+  int get imagensConcluidas => progresso?.concluidos ?? resultados.length;
+  int get imagensFalhadas => progresso?.falhas ?? 0;
+  int get imagensPendentes => progresso?.pendentes ?? 0;
+  int get imagensEmProcessamento => progresso?.processando ?? 0;
+  int get itensRequerendoRevisao =>
+      resultados.where((resultado) => resultado.requerRevisao).length;
+
+  String get textoStatus {
+    switch (status) {
+      case StatusLoteCapturas.aguardando:
+        return 'Aguardando envio';
+      case StatusLoteCapturas.processando:
+        final atual = progresso;
+        if (atual == null) return 'Enviando para análise';
+        if (atual.processando > 0) {
+          return '${atual.concluidos + atual.falhas}/${atual.totalImagens} imagens tratadas';
+        }
+        return '${atual.pendentes} imagens aguardando tratamento';
+      case StatusLoteCapturas.concluido:
+        return 'Análise concluída';
+      case StatusLoteCapturas.falha:
+        return 'Não foi possível concluir a análise';
+    }
+  }
+
+  LoteCapturasEmFila copyWith({
+    StatusLoteCapturas? status,
+    List<ResultadoAnaliseCaptura>? resultados,
+    ProgressoAnaliseImagem? progresso,
+    String? mensagemErro,
+    DateTime? concluidoEm,
+    bool? resultadosRevisados,
+    bool limparMensagemErro = false,
+  }) {
+    return LoteCapturasEmFila(
+      id: id,
+      roteiroId: roteiroId,
+      origem: origem,
+      totalImagens: totalImagens,
+      status: status ?? this.status,
+      resultados: resultados ?? this.resultados,
+      progresso: progresso ?? this.progresso,
+      mensagemErro: limparMensagemErro
+          ? null
+          : mensagemErro ?? this.mensagemErro,
+      criadoEm: criadoEm,
+      concluidoEm: concluidoEm ?? this.concluidoEm,
+      resultadosRevisados: resultadosRevisados ?? this.resultadosRevisados,
+    );
+  }
+}
+
+/// Gerencia envios e análises sem depender da tela que os iniciou.
+/// Os resultados são salvos na biblioteca global assim que cada imagem termina.
+class FilaAnaliseCapturasService extends ChangeNotifier {
+  FilaAnaliseCapturasService._();
+
+  static final FilaAnaliseCapturasService instance =
+      FilaAnaliseCapturasService._();
+
+  final List<LoteCapturasEmFila> _lotes = [];
+  final Queue<String> _filaIds = Queue<String>();
+  final Map<String, List<ImagemParaAnaliseCaptura>> _imagensPorLote = {};
+  final Map<String, int> _diasPorLote = {};
+  final Map<String, Map<int, ResultadoAnaliseCaptura>> _resultadosPorLote = {};
+  bool _processadorAtivo = false;
+
+  List<LoteCapturasEmFila> get lotes => List.unmodifiable(_lotes);
+
+  List<LoteCapturasEmFila> get lotesAtivos =>
+      List.unmodifiable(_lotes.where((lote) => lote.estaAtivo));
+
+  List<LoteCapturasEmFila> get lotesConcluidosNaoRevisados => List.unmodifiable(
+    _lotes.where((lote) => lote.estaConcluido && !lote.resultadosRevisados),
+  );
+
+  int get quantidadeImagensAtivas =>
+      lotesAtivos.fold<int>(0, (total, lote) => total + lote.totalImagens);
+
+  int get quantidadeImagensPendentes => lotesAtivos.fold<int>(
+    0,
+    (total, lote) =>
+        total + lote.imagensPendentes + lote.imagensEmProcessamento,
+  );
+
+  int get quantidadeItensRequerendoRevisao => lotesConcluidosNaoRevisados
+      .fold<int>(0, (total, lote) => total + lote.itensRequerendoRevisao);
+
+  bool get possuiLotesAtivos => lotesAtivos.isNotEmpty;
+
+  LoteCapturasEmFila? lotePorId(String id) {
+    for (final lote in _lotes) {
+      if (lote.id == id) return lote;
+    }
+    return null;
+  }
+
+  /// Adiciona um lote e retorna imediatamente seu identificador.
+  /// O processamento continua mesmo se a tela chamadora for fechada.
+  String enfileirar({
+    required List<ImagemParaAnaliseCaptura> imagens,
+    required String roteiroId,
+    required int diaPrevisto,
+    String origem = 'GALERIA',
+  }) {
+    if (imagens.isEmpty) {
+      throw ArgumentError('Adicione pelo menos uma imagem ao lote.');
+    }
+    if (imagens.length > 200) {
+      throw ArgumentError('É possível enviar no máximo 200 imagens por lote.');
+    }
+
+    final id =
+        '${DateTime.now().microsecondsSinceEpoch}-'
+        '${_lotes.length}-${imagens.length}';
+    final lote = LoteCapturasEmFila(
+      id: id,
+      roteiroId: roteiroId,
+      origem: origem,
+      totalImagens: imagens.length,
+      status: StatusLoteCapturas.aguardando,
+      resultados: const [],
+      progresso: ProgressoAnaliseImagem(
+        loteId: null,
+        totalImagens: imagens.length,
+        pendentes: imagens.length,
+        processando: 0,
+        concluidos: 0,
+        falhas: 0,
+      ),
+      criadoEm: DateTime.now(),
+    );
+
+    _lotes.insert(0, lote);
+    _imagensPorLote[id] = List.unmodifiable(imagens);
+    _diasPorLote[id] = diaPrevisto;
+    _resultadosPorLote[id] = {};
+    _filaIds.addLast(id);
+    notifyListeners();
+    unawaited(_processarFila());
+    return id;
+  }
+
+  /// Marca os resultados como vistos depois que a interface os apresentar.
+  void marcarResultadosRevisados(String loteId) {
+    final indice = _lotes.indexWhere((lote) => lote.id == loteId);
+    if (indice < 0 || _lotes[indice].resultadosRevisados) return;
+    _lotes[indice] = _lotes[indice].copyWith(resultadosRevisados: true);
+    notifyListeners();
+  }
+
+  /// Remove da lista apenas lotes já concluídos.
+  void removerLoteConcluido(String loteId) {
+    final lote = lotePorId(loteId);
+    if (lote == null || !lote.estaConcluido) return;
+    _lotes.removeWhere((item) => item.id == loteId);
+    _resultadosPorLote.remove(loteId);
+    notifyListeners();
+  }
+
+  Future<void> _processarFila() async {
+    if (_processadorAtivo) return;
+    _processadorAtivo = true;
+
+    try {
+      while (_filaIds.isNotEmpty) {
+        final id = _filaIds.removeFirst();
+        final lote = lotePorId(id);
+        if (lote == null) continue;
+
+        _atualizarLote(
+          id,
+          lote.copyWith(
+            status: StatusLoteCapturas.processando,
+            limparMensagemErro: true,
+          ),
+        );
+
+        try {
+          final resultados = await CapturaIaService.instance.analisarImagens(
+            imagens: _imagensPorLote[id]!,
+            roteiroId: lote.roteiroId,
+            diaPrevisto: _diasPorLote[id] ?? 1,
+            aoAtualizarProgresso: (progresso) {
+              final atual = lotePorId(id);
+              if (atual == null || atual.estaConcluido) return;
+              _atualizarLote(
+                id,
+                atual.copyWith(
+                  progresso: progresso,
+                  status: StatusLoteCapturas.processando,
+                ),
+              );
+            },
+            aoConcluirImagem: (indice, resultado) {
+              _receberResultado(id, indice, resultado);
+            },
+          );
+
+          // Consolida também resultados retornados por caminhos de compatibilidade
+          // que não tenham emitido o callback individual.
+          for (var indice = 0; indice < resultados.length; indice++) {
+            _receberResultado(id, indice, resultados[indice]);
+          }
+
+          final loteAtual = lotePorId(id);
+          if (loteAtual == null) continue;
+          final resultadosOrdenados = _resultadosOrdenados(id);
+          final progressoFinal = loteAtual.progresso;
+          _atualizarLote(
+            id,
+            loteAtual.copyWith(
+              status: StatusLoteCapturas.concluido,
+              resultados: resultadosOrdenados,
+              progresso: ProgressoAnaliseImagem(
+                loteId: progressoFinal?.loteId,
+                totalImagens: loteAtual.totalImagens,
+                pendentes: 0,
+                processando: 0,
+                concluidos:
+                    progressoFinal?.concluidos ?? resultadosOrdenados.length,
+                falhas: progressoFinal?.falhas ?? 0,
+              ),
+              concluidoEm: DateTime.now(),
+            ),
+          );
+        } catch (_) {
+          final loteAtual = lotePorId(id);
+          if (loteAtual == null) continue;
+          _atualizarLote(
+            id,
+            loteAtual.copyWith(
+              status: StatusLoteCapturas.falha,
+              resultados: _resultadosOrdenados(id),
+              mensagemErro:
+                  'O lote não pôde ser analisado. Você pode tentar novamente.',
+              concluidoEm: DateTime.now(),
+            ),
+          );
+        } finally {
+          _imagensPorLote.remove(id);
+          _diasPorLote.remove(id);
+        }
+      }
+    } finally {
+      _processadorAtivo = false;
+      if (_filaIds.isNotEmpty) unawaited(_processarFila());
+    }
+  }
+
+  void _receberResultado(
+    String loteId,
+    int indice,
+    ResultadoAnaliseCaptura resultado,
+  ) {
+    final lote = lotePorId(loteId);
+    if (lote == null || indice < 0 || indice >= lote.totalImagens) return;
+
+    final resultados = _resultadosPorLote.putIfAbsent(loteId, () => {});
+    if (resultados.containsKey(indice)) return;
+    resultados[indice] = resultado;
+
+    final idItem = resultado.itemSalvoId?.trim().isNotEmpty == true
+        ? resultado.itemSalvoId!.trim()
+        : 'ia-$loteId-$indice';
+    final moeda = StaAppState.instance.moedaPreferida;
+    final itemGlobal = ItemRoteiro(
+      id: idItem,
+      // Os itens pertencem à biblioteca pessoal até o usuário os colocar em
+      // um roteiro. O roteiro de origem permanece apenas como contexto do lote.
+      roteiroId: '',
+      categoria: resultado.categoria,
+      nome: resultado.nome,
+      subtitulo: resultado.subtitulo,
+      localNome: resultado.localNome,
+      bairroOuRegiao: resultado.bairroOuRegiao.isNotEmpty
+          ? resultado.bairroOuRegiao
+          : 'A confirmar',
+      endereco: resultado.endereco,
+      latitude: 0,
+      longitude: 0,
+      diaPrevisto: 1,
+      horarioInicio: '12:30',
+      duracaoMinutos: 60,
+      precoEstimado: resultado.precoEstimado,
+      moeda: resultado.moeda,
+      precoEmReais: moeda.converterParaReais(resultado.precoEstimado),
+      pagoAntecipadamente: false,
+      codigoReserva: resultado.veioDaApi
+          ? 'IA-${resultado.modeloEfetivo ?? 'API'}'
+          : 'IA-LOCAL',
+      status: 'Desejado',
+      prioridade: 1,
+      avaliacao: 0,
+      linkExterno: '',
+      tags: [
+        'Digitalizado',
+        lote.origem,
+        resultado.categoria.label,
+        if (resultado.veioDaApi) 'IA',
+        if (resultado.requerRevisao) 'Requer revisão',
+        if (resultado.completudeDados.trim().isNotEmpty)
+          'Completude: ${resultado.completudeDados}',
+      ],
+      comentario: resultado.comentario,
+    );
+    StaAppState.instance.adicionarSugestaoGlobal(itemGlobal);
+
+    _atualizarLote(
+      loteId,
+      lote.copyWith(resultados: _resultadosOrdenados(loteId)),
+    );
+  }
+
+  List<ResultadoAnaliseCaptura> _resultadosOrdenados(String loteId) {
+    final porIndice = _resultadosPorLote[loteId];
+    if (porIndice == null || porIndice.isEmpty) return const [];
+    final indices = porIndice.keys.toList()..sort();
+    return indices.map((indice) => porIndice[indice]!).toList(growable: false);
+  }
+
+  void _atualizarLote(String id, LoteCapturasEmFila atualizado) {
+    final indice = _lotes.indexWhere((lote) => lote.id == id);
+    if (indice < 0) return;
+    _lotes[indice] = atualizado;
+    notifyListeners();
+  }
+}

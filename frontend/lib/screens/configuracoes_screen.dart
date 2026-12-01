@@ -1,8 +1,10 @@
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/auth_service.dart';
+import 'package:frontend/services/fila_analise_capturas_service.dart';
 import 'package:frontend/state/app_state.dart';
 
 class ConfiguracoesScreen extends StatefulWidget {
@@ -53,12 +55,11 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
     StaAuthService.instance.limparSessao();
     Navigator.of(context).pop();
   }
+
   Future<void> _abrirApagarRoteiros() async {
     HapticFeedback.selectionClick();
     final removidos = await Navigator.of(context).push<int>(
-      MaterialPageRoute<int>(
-        builder: (_) => const _ApagarRoteirosScreen(),
-      ),
+      MaterialPageRoute<int>(builder: (_) => const _ApagarRoteirosScreen()),
     );
     if (!mounted) return;
     setState(() {});
@@ -80,9 +81,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
   Future<void> _abrirApagarItens() async {
     HapticFeedback.selectionClick();
     final removidos = await Navigator.of(context).push<int>(
-      MaterialPageRoute<int>(
-        builder: (_) => const _ApagarItensScreen(),
-      ),
+      MaterialPageRoute<int>(builder: (_) => const _ApagarItensScreen()),
     );
     if (!mounted) return;
     setState(() {});
@@ -107,7 +106,10 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
       backgroundColor: AppColors.backgroundCreme,
       body: SafeArea(
         child: AnimatedBuilder(
-          animation: StaAppState.instance,
+          animation: Listenable.merge([
+            StaAppState.instance,
+            FilaAnaliseCapturasService.instance,
+          ]),
           builder: (context, _) {
             final modoAtual = StaAppState.instance.modoInclusaoPadrao;
             final perfilResolucao = StaAppState.instance.perfilResolucaoCamera;
@@ -116,6 +118,24 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
             final modoDaltonico = StaAppState.instance.modoDaltonico;
             final qtdSugestoes = StaAppState.instance.sugestoesGlobais.length;
             final qtdStandBy = StaAppState.instance.standByCapturas.length;
+            final filaCapturas = FilaAnaliseCapturasService.instance;
+            final lotesAtivos = filaCapturas.lotesAtivos;
+            final totalImagensAtivas = lotesAtivos.fold<int>(
+              0,
+              (total, lote) => total + lote.totalImagens,
+            );
+            final imagensTratadasAtivas = lotesAtivos.fold<int>(
+              0,
+              (total, lote) =>
+                  total + (lote.progresso?.tratadas ?? lote.resultados.length),
+            );
+            final imagensAguardandoAtivas = lotesAtivos.fold<int>(
+              0,
+              (total, lote) =>
+                  total + lote.imagensPendentes + lote.imagensEmProcessamento,
+            );
+            final itensRequerendoRevisao =
+                filaCapturas.quantidadeItensRequerendoRevisao;
             final qtdRoteiros = StaAppState.instance.roteiros.length;
             final qtdItensTotal = StaAppState.instance.roteiros.fold<int>(
               0,
@@ -305,8 +325,9 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                             pulse: 0.03,
                             onTap: () {
                               HapticFeedback.selectionClick();
-                              StaAppState.instance
-                                  .definirPerfilResolucaoCamera(perfil);
+                              StaAppState.instance.definirPerfilResolucaoCamera(
+                                perfil,
+                              );
                             },
                             child: Container(
                               padding: const EdgeInsets.all(16),
@@ -335,7 +356,8 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                     child: Icon(
                                       isAlta
                                           ? Icons.high_quality_outlined
-                                          : Icons.photo_size_select_large_outlined,
+                                          : Icons
+                                                .photo_size_select_large_outlined,
                                       color: primary,
                                       size: 22,
                                     ),
@@ -372,8 +394,9 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                               vertical: 6,
                                             ),
                                             decoration: BoxDecoration(
-                                              color: highlightColor
-                                                  .withValues(alpha: 0.25),
+                                              color: highlightColor.withValues(
+                                                alpha: 0.25,
+                                              ),
                                               borderRadius:
                                                   BorderRadius.circular(12),
                                             ),
@@ -442,8 +465,9 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                             pulse: 0.03,
                             onTap: () {
                               HapticFeedback.selectionClick();
-                              StaAppState.instance
-                                  .definirPoliticaRedeEnvio(pol);
+                              StaAppState.instance.definirPoliticaRedeEnvio(
+                                pol,
+                              );
                             },
                             child: Container(
                               padding: const EdgeInsets.all(16),
@@ -652,8 +676,9 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                           ? 'Ativo · Azul cobalto e âmbar de alto contraste'
                                           : 'Desativado · Paleta padrão',
                                       style: TextStyle(
-                                        color: AppColors.textDark
-                                            .withValues(alpha: 0.70),
+                                        color: AppColors.textDark.withValues(
+                                          alpha: 0.70,
+                                        ),
                                         fontSize: 12.5,
                                       ),
                                     ),
@@ -666,8 +691,9 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                 activeTrackColor: primary,
                                 onChanged: (valor) {
                                   HapticFeedback.selectionClick();
-                                  StaAppState.instance
-                                      .alternarModoDaltonico(valor);
+                                  StaAppState.instance.alternarModoDaltonico(
+                                    valor,
+                                  );
                                 },
                               ),
                             ],
@@ -739,8 +765,9 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                     Text(
                                       '$qtdRoteiros ${qtdRoteiros == 1 ? 'roteiro disponível' : 'roteiros disponíveis'} · Mantém os itens salvos',
                                       style: TextStyle(
-                                        color: AppColors.textDark
-                                            .withValues(alpha: 0.70),
+                                        color: AppColors.textDark.withValues(
+                                          alpha: 0.70,
+                                        ),
                                         fontSize: 12.5,
                                       ),
                                     ),
@@ -749,7 +776,9 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                               ),
                               Icon(
                                 Icons.chevron_right_rounded,
-                                color: AppColors.textDark.withValues(alpha: 0.45),
+                                color: AppColors.textDark.withValues(
+                                  alpha: 0.45,
+                                ),
                               ),
                             ],
                           ),
@@ -801,8 +830,9 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                     Text(
                                       '$qtdItensTotal ${qtdItensTotal == 1 ? 'item cadastrado' : 'itens cadastrados'} · Filtrar por região e categoria',
                                       style: TextStyle(
-                                        color: AppColors.textDark
-                                            .withValues(alpha: 0.70),
+                                        color: AppColors.textDark.withValues(
+                                          alpha: 0.70,
+                                        ),
                                         fontSize: 12.5,
                                       ),
                                     ),
@@ -811,7 +841,9 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                               ),
                               Icon(
                                 Icons.chevron_right_rounded,
-                                color: AppColors.textDark.withValues(alpha: 0.45),
+                                color: AppColors.textDark.withValues(
+                                  alpha: 0.45,
+                                ),
                               ),
                             ],
                           ),
@@ -839,9 +871,11 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
-                                    qtdSugestoes == 0
-                                        ? 'Nenhuma sugestão digitalizada pendente.'
-                                        : '$qtdSugestoes ${qtdSugestoes == 1 ? 'sugestão disponível' : 'sugestões disponíveis'} para qualquer roteiro.',
+                                    lotesAtivos.isNotEmpty
+                                        ? 'Imagens em análise'
+                                        : itensRequerendoRevisao > 0
+                                        ? '$itensRequerendoRevisao ${itensRequerendoRevisao == 1 ? 'item requer' : 'itens requerem'} revisão.'
+                                        : 'Nenhum item requer revisão no momento.',
                                     style: const TextStyle(
                                       color: AppColors.textDark,
                                       fontSize: 13.5,
@@ -851,6 +885,34 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                 ),
                               ],
                             ),
+                            if (lotesAtivos.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                '$imagensTratadasAtivas de $totalImagensAtivas imagens tratadas · $imagensAguardandoAtivas aguardando ou em tratamento.',
+                                style: TextStyle(
+                                  color: AppColors.textDark.withValues(
+                                    alpha: 0.72,
+                                  ),
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                            if (lotesAtivos.isEmpty &&
+                                itensRequerendoRevisao == 0 &&
+                                qtdSugestoes > 0) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                '$qtdSugestoes ${qtdSugestoes == 1 ? 'item salvo' : 'itens salvos'} na sua biblioteca.',
+                                style: TextStyle(
+                                  color: AppColors.textDark.withValues(
+                                    alpha: 0.72,
+                                  ),
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
                             if (qtdStandBy > 0) ...[
                               const SizedBox(height: 8),
                               Text(
@@ -920,8 +982,9 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                     Text(
                                       'Encerra sua sessão neste dispositivo.',
                                       style: TextStyle(
-                                        color: AppColors.textDark
-                                            .withValues(alpha: 0.70),
+                                        color: AppColors.textDark.withValues(
+                                          alpha: 0.70,
+                                        ),
                                         fontSize: 12.5,
                                       ),
                                     ),
@@ -930,7 +993,9 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                               ),
                               Icon(
                                 Icons.chevron_right_rounded,
-                                color: AppColors.textDark.withValues(alpha: 0.45),
+                                color: AppColors.textDark.withValues(
+                                  alpha: 0.45,
+                                ),
                               ),
                             ],
                           ),
@@ -1093,8 +1158,7 @@ class _ApagarRoteirosScreenState extends State<_ApagarRoteirosScreen> {
                         vertical: 10,
                       ),
                       decoration: BoxDecoration(
-                        color:
-                            temSelecao ? actionColor : AppColors.cardSurface,
+                        color: temSelecao ? actionColor : AppColors.cardSurface,
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
                           color: temSelecao
@@ -1346,7 +1410,8 @@ class _ApagarItensScreenState extends State<_ApagarItensScreen> {
     final todos = _todosOsItensUnicos();
     final regioes = _regioesDisponiveis(todos);
     final filtrados = todos.where((entry) {
-      final bateRegiao = _regiaoFiltro == null ||
+      final bateRegiao =
+          _regiaoFiltro == null ||
           entry.item.bairroOuRegiao.trim() == _regiaoFiltro;
       final bateCategoria =
           _categoriaFiltro == null || entry.item.categoria == _categoriaFiltro;
@@ -1410,8 +1475,7 @@ class _ApagarItensScreenState extends State<_ApagarItensScreen> {
                         vertical: 10,
                       ),
                       decoration: BoxDecoration(
-                        color:
-                            temSelecao ? actionColor : AppColors.cardSurface,
+                        color: temSelecao ? actionColor : AppColors.cardSurface,
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
                           color: temSelecao
@@ -1454,8 +1518,8 @@ class _ApagarItensScreenState extends State<_ApagarItensScreen> {
                         selecionado: _regiaoFiltro == reg,
                         activeColor: primary,
                         onTap: () => setState(
-                          () => _regiaoFiltro =
-                              _regiaoFiltro == reg ? null : reg,
+                          () =>
+                              _regiaoFiltro = _regiaoFiltro == reg ? null : reg,
                         ),
                       ),
                     ),
@@ -1482,8 +1546,9 @@ class _ApagarItensScreenState extends State<_ApagarItensScreen> {
                       selecionado: _categoriaFiltro == cat,
                       activeColor: primary,
                       onTap: () => setState(
-                        () => _categoriaFiltro =
-                            _categoriaFiltro == cat ? null : cat,
+                        () => _categoriaFiltro = _categoriaFiltro == cat
+                            ? null
+                            : cat,
                       ),
                     ),
                   ),

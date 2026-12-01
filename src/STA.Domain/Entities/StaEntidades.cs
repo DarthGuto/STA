@@ -79,6 +79,20 @@ public sealed class Usuario
 
     // Lotes importados pelo usuário, sem necessidade de escolher um roteiro antes.
     public ICollection<LoteAnaliseImagem> LotesAnaliseImagem { get; set; } = [];
+    public EstadoUsuarioApp? EstadoApp { get; set; }
+}
+
+/// <summary>
+/// Snapshot de dados de interface pertencentes a um único usuário.
+/// Mantém roteiros, itens e preferências enquanto o Flutter migra
+/// gradualmente a gravação para as entidades normalizadas.
+/// </summary>
+public sealed class EstadoUsuarioApp
+{
+    public Guid UsuarioId { get; set; }
+    public Usuario Usuario { get; set; } = null!;
+    public required string SnapshotJson { get; set; }
+    public DateTimeOffset AtualizadoEm { get; set; } = DateTimeOffset.UtcNow;
 }
 
 public sealed class Roteiro

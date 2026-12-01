@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:frontend/main.dart';
+import 'package:frontend/services/auth_service.dart';
+import 'package:frontend/services/estado_app_sync_service.dart';
+import 'package:frontend/services/item_salvo_sync_service.dart';
 import 'package:frontend/state/web_storage_helper.dart';
-import 'package:frontend/data/mock_roteiros_data.dart';
-
 
 enum ModoInclusaoPadrao {
   camera(
@@ -13,31 +16,25 @@ enum ModoInclusaoPadrao {
   ),
   manual(
     label: 'Inclusão manual',
-    descricao:
-        'Abre direto o formulário para digitar nome, horário e detalhes',
+    descricao: 'Abre direto o formulário para digitar nome, horário e detalhes',
   );
 
   final String label;
   final String descricao;
-  const ModoInclusaoPadrao({
-    required this.label,
-    required this.descricao,
-  });
+  const ModoInclusaoPadrao({required this.label, required this.descricao});
 }
 
 enum PerfilResolucaoCamera {
   padrao12Mp(
     label: 'Padrão (~12 MP)',
-    descricao:
-        'Arquivos mais leves, envio rápido e menor consumo em roaming ou dados móveis.',
+    descricao: 'Arquivos mais leves, envio rápido e menor consumo em roaming ou dados móveis.',
     maxWidth: 4032,
     maxHeight: 3024,
     imageQuality: 85,
   ),
   altaResolucao(
     label: 'Alta resolução',
-    descricao:
-        'Mantém maior detalhe para textos pequenos ou bilhetes, mas demora mais para processar e consome mais franquia de dados.',
+    descricao: 'Mantém maior detalhe para textos pequenos ou bilhetes, mas demora mais para processar e consome mais franquia de dados.',
     maxWidth: null,
     maxHeight: null,
     imageQuality: 96,
@@ -61,21 +58,16 @@ enum PerfilResolucaoCamera {
 enum PoliticaRedeEnvio {
   apenasWifi(
     label: 'Apenas Wi-Fi',
-    descricao:
-        'Evita envio/análise automática em rede celular para proteger sua franquia e evitar surpresas em roaming.',
+    descricao: 'Evita envio/análise automática em rede celular para proteger sua franquia e evitar surpresas em roaming.',
   ),
   wifiERedeCelular(
     label: 'Wi-Fi e rede celular',
-    descricao:
-        'Permite envio e análise também por dados móveis quando não houver Wi-Fi.',
+    descricao: 'Permite envio e análise também por dados móveis quando não houver Wi-Fi.',
   );
 
   final String label;
   final String descricao;
-  const PoliticaRedeEnvio({
-    required this.label,
-    required this.descricao,
-  });
+  const PoliticaRedeEnvio({required this.label, required this.descricao});
 }
 
 enum MoedaPreferida {
@@ -97,12 +89,7 @@ enum MoedaPreferida {
     nome: 'Dólar americano (US\$)',
     taxaParaBrl: 5.75,
   ),
-  eur(
-    codigo: 'EUR',
-    simbolo: '€',
-    nome: 'Euro (€)',
-    taxaParaBrl: 6.15,
-  );
+  eur(codigo: 'EUR', simbolo: '€', nome: 'Euro (€)', taxaParaBrl: 6.15);
 
   final String codigo;
   final String simbolo;
@@ -131,15 +118,16 @@ enum MoedaPreferida {
 
 class StaAppState extends ChangeNotifier {
   StaAppState._() {
-    _roteiros = [];
-    _carregarEstadoPersistido();
-    _ordenarFavoritoNoTopo();
+    _resetarEstadoEmMemoria();
+    StaAuthService.instance.addListener(_sincronizarUsuarioAutenticado);
+    _sincronizarUsuarioAutenticado();
   }
 
   static final StaAppState instance = StaAppState._();
 
-  static const String _chavePersistencia = 'sta_local_state_v1';
+  static const String _prefixoPersistenciaPorUsuario = 'sta_local_state_v2_';
 
+  String? _usuarioIdAtual;
   late List<RoteiroModel> _roteiros;
   final Map<String, DateTime?> _datasInicioPorRoteiro = {};
   bool _exibirDiaComData = false;
@@ -151,6 +139,9 @@ class StaAppState extends ChangeNotifier {
   MoedaPreferida _moedaPreferida = MoedaPreferida.brl;
   final List<ItemRoteiro> _sugestoesGlobais = [];
   final List<ItemRoteiro> _standByCapturas = [];
+  final Map<String, Future<ItemRoteiro>> _criacaoRemotaEmAndamento = {};
+  String? _snapshotLocalCarregado;
+  int _revisaoPersistencia = 0;
 
   List<RoteiroModel> get roteiros => _roteiros;
   ModoInclusaoPadrao get modoInclusaoPadrao => _modoInclusaoPadrao;
@@ -158,8 +149,28 @@ class StaAppState extends ChangeNotifier {
   PoliticaRedeEnvio get politicaRedeEnvio => _politicaRedeEnvio;
   MoedaPreferida get moedaPreferida => _moedaPreferida;
   bool get exibirDiaComData => _exibirDiaComData;
-  List<ItemRoteiro> get sugestoesGlobais => List.unmodifiable(_sugestoesGlobais);
+  List<ItemRoteiro> get sugestoesGlobais =>
+      List.unmodifiable(_sugestoesGlobais);
   List<ItemRoteiro> get standByCapturas => List.unmodifiable(_standByCapturas);
+
+  /// Biblioteca pessoal completa, sem duplicar itens que também aparecem em
+  /// sugestões, capturas em espera ou dentro de um roteiro.
+  List<ItemRoteiro> get itensSalvos {
+    final porId = <String, ItemRoteiro>{};
+    for (final item in _sugestoesGlobais) {
+      porId.putIfAbsent(item.id, () => item);
+    }
+    for (final item in _standByCapturas) {
+      porId.putIfAbsent(item.id, () => item);
+    }
+    // Cópias ligadas a roteiros podem conter alterações mais recentes.
+    for (final roteiro in _roteiros) {
+      for (final item in roteiro.itens) {
+        porId[item.id] = item;
+      }
+    }
+    return List.unmodifiable(porId.values);
+  }
 
   Map<String, dynamic> itemParaJson(ItemRoteiro item) {
     return {
@@ -187,6 +198,13 @@ class StaAppState extends ChangeNotifier {
       'linkExterno': item.linkExterno,
       'tags': item.tags,
       'comentario': item.comentario,
+      'certeza': item.certeza,
+      'requerIngresso': item.requerIngresso,
+      'ingressoAdquirido': item.ingressoAdquirido,
+      'tipoAgendamento': item.tipoAgendamento.name,
+      'dataFixa': item.dataFixa?.toIso8601String(),
+      'validoDe': item.validoDe?.toIso8601String(),
+      'validoAte': item.validoAte?.toIso8601String(),
     };
   }
 
@@ -200,6 +218,11 @@ class StaAppState extends ChangeNotifier {
     final tags = rawTags is List
         ? rawTags.map((e) => e.toString()).toList()
         : <String>[];
+    final tipoAgendamentoStr = json['tipoAgendamento']?.toString();
+    final tipoAgendamento = TipoAgendamentoItem.values.firstWhere(
+      (tipo) => tipo.name == tipoAgendamentoStr,
+      orElse: () => TipoAgendamentoItem.livre,
+    );
 
     return ItemRoteiro(
       id: (json['id'] ?? '').toString(),
@@ -226,6 +249,13 @@ class StaAppState extends ChangeNotifier {
       linkExterno: (json['linkExterno'] ?? '').toString(),
       tags: tags,
       comentario: (json['comentario'] ?? '').toString(),
+      certeza: json['certeza'] == true,
+      requerIngresso: json['requerIngresso'] == true,
+      ingressoAdquirido: json['ingressoAdquirido'] == true,
+      tipoAgendamento: tipoAgendamento,
+      dataFixa: DateTime.tryParse(json['dataFixa']?.toString() ?? ''),
+      validoDe: DateTime.tryParse(json['validoDe']?.toString() ?? ''),
+      validoAte: DateTime.tryParse(json['validoAte']?.toString() ?? ''),
     );
   }
 
@@ -251,7 +281,11 @@ class StaAppState extends ChangeNotifier {
     if (rawItens is List) {
       for (final entry in rawItens) {
         if (entry is Map<String, dynamic>) {
-          itens.add(itemDeJson(entry));
+          try {
+            itens.add(itemDeJson(entry));
+          } catch (erro) {
+            debugPrint('Item inválido no roteiro local foi ignorado: $erro');
+          }
         }
       }
     }
@@ -266,7 +300,8 @@ class StaAppState extends ChangeNotifier {
         (json['corBase'] as num?)?.toInt() ?? AppColors.tealPrimary.toARGB32(),
       ),
       corOnda1: Color(
-        (json['corOnda1'] as num?)?.toInt() ?? AppColors.tealWaveDark.toARGB32(),
+        (json['corOnda1'] as num?)?.toInt() ??
+            AppColors.tealWaveDark.toARGB32(),
       ),
       corOnda2: Color(
         (json['corOnda2'] as num?)?.toInt() ??
@@ -293,6 +328,7 @@ class StaAppState extends ChangeNotifier {
 
     return jsonEncode({
       'version': 1,
+      'atualizadoEm': DateTime.now().toUtc().toIso8601String(),
       'roteiros': _roteiros.map(roteiroParaJson).toList(),
       'datasInicioPorRoteiro': datasSerializadas,
       'exibirDiaComData': _exibirDiaComData,
@@ -306,36 +342,384 @@ class StaAppState extends ChangeNotifier {
     });
   }
 
-  void _carregarEstadoPersistido() {
-    final raw = lerPersistenciaLocal(_chavePersistencia);
-    if (raw == null || raw.trim().isEmpty) {
-      _roteiros = MockRoteirosData.gerarRoteirosComItens();
-      _salvarEstadoPersistido();
-      return;
-    }
+  String? _obterUsuarioIdDaSessao() {
+    final token = StaAuthService.instance.accessToken;
+    if (token == null) return null;
+
+    final partesToken = token.split('.');
+    if (partesToken.length != 3) return null;
 
     try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) {
-        _roteiros = MockRoteirosData.gerarRoteirosComItens();
-        _salvarEstadoPersistido();
-        return;
+      final payloadBytes = base64Url.decode(
+        base64Url.normalize(partesToken[1]),
+      );
+      final payload = jsonDecode(utf8.decode(payloadBytes));
+      if (payload is! Map<String, dynamic>) return null;
+
+      final usuarioId =
+          (payload['usuario_id'] ??
+                  payload['sub'] ??
+                  payload['nameid'] ??
+                  payload['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier'])
+              ?.toString()
+              .trim();
+
+      return usuarioId == null || usuarioId.isEmpty ? null : usuarioId;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _sincronizarUsuarioAutenticado() {
+    final novoUsuarioId = _obterUsuarioIdDaSessao();
+    if (_usuarioIdAtual == novoUsuarioId) return;
+
+    _usuarioIdAtual = novoUsuarioId;
+    _resetarEstadoEmMemoria();
+
+    if (novoUsuarioId != null) {
+      _carregarEstadoPersistido();
+      _ordenarFavoritoNoTopo();
+      unawaited(_inicializarDadosDaConta(novoUsuarioId));
+    }
+
+    notifyListeners();
+  }
+
+  Future<void> _inicializarDadosDaConta(String usuarioId) async {
+    final revisaoAoIniciar = _revisaoPersistencia;
+
+    try {
+      final snapshotRemoto = await EstadoAppSyncService.instance
+          .carregarSnapshot();
+      if (_usuarioIdAtual != usuarioId) return;
+
+      // Se houve uma edição enquanto o GET estava em andamento, ela vence.
+      if (_revisaoPersistencia != revisaoAoIniciar) {
+        await EstadoAppSyncService.instance.salvarSnapshot(
+          exportarSnapshotJson(),
+        );
+      } else if (snapshotRemoto == null) {
+        final local = _snapshotLocalCarregado;
+        if (local != null) {
+          await EstadoAppSyncService.instance.salvarSnapshot(local);
+        }
+      } else {
+        final local = _snapshotLocalCarregado;
+        final localMaisNovo =
+            local != null &&
+            _dataSnapshot(local)?.isAfter(
+                  _dataSnapshot(snapshotRemoto) ?? DateTime.utc(1970),
+                ) ==
+                true;
+        final localLegadoComMaisRoteiros =
+            local != null &&
+            _dataSnapshot(local) == null &&
+            _snapshotLocalTemMaisRoteiros(local, snapshotRemoto);
+
+        if (local != null && (localMaisNovo || localLegadoComMaisRoteiros)) {
+          // Snapshots anteriores não tinham timestamp. Se eles ainda guardam
+          // roteiros ausentes no servidor, preserva-os e envia-os antes de
+          // carregar a biblioteca remota, em vez de substituí-los pelo vazio.
+          await EstadoAppSyncService.instance.salvarSnapshot(local);
+        } else {
+          final aplicado = _aplicarSnapshotEmMemoria(
+            snapshotRemoto,
+            limparAntes: true,
+          );
+          if (aplicado) {
+            _ordenarFavoritoNoTopo();
+            _gravarSnapshotLocal(snapshotRemoto);
+            notifyListeners();
+          }
+        }
       }
+    } catch (erro) {
+      debugPrint(
+        'Não foi possível restaurar o estado da conta pela API: $erro',
+      );
+    }
+
+    if (_usuarioIdAtual == usuarioId) {
+      await _carregarBibliotecaDaApi(usuarioId);
+    }
+  }
+
+  DateTime? _dataSnapshot(String snapshot) {
+    try {
+      final json = jsonDecode(snapshot);
+      if (json is! Map<String, dynamic>) return null;
+      return DateTime.tryParse(json['atualizadoEm']?.toString() ?? '')?.toUtc();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool _snapshotLocalTemMaisRoteiros(String local, String remoto) {
+    (int, int) contar(String snapshot) {
+      try {
+        final json = jsonDecode(snapshot);
+        if (json is! Map<String, dynamic>) return (0, 0);
+        final roteiros = json['roteiros'];
+        if (roteiros is! List) return (0, 0);
+        var itens = 0;
+        for (final roteiro in roteiros) {
+          if (roteiro is Map<String, dynamic> && roteiro['itens'] is List) {
+            itens += (roteiro['itens'] as List).length;
+          }
+        }
+        return (roteiros.length, itens);
+      } catch (_) {
+        return (0, 0);
+      }
+    }
+
+    final contagemLocal = contar(local);
+    final contagemRemota = contar(remoto);
+    return contagemLocal.$1 > contagemRemota.$1 ||
+        (contagemLocal.$1 == contagemRemota.$1 &&
+            contagemLocal.$2 > contagemRemota.$2);
+  }
+
+  Future<void> _carregarBibliotecaDaApi(String usuarioId) async {
+    try {
+      final itensApi = await ItemSalvoSyncService.instance.listarItens();
+      if (_usuarioIdAtual != usuarioId) return;
+
+      final idsRemotos = itensApi.map((item) => item.id).toSet();
+      final locais = <String, ItemRoteiro>{};
+      for (final item in _sugestoesGlobais) {
+        locais[item.id] = item;
+      }
+      for (final item in _standByCapturas) {
+        locais[item.id] = item;
+      }
+      for (final roteiro in _roteiros) {
+        for (final item in roteiro.itens) {
+          locais[item.id] = item;
+        }
+      }
+
+      // Envia itens locais antigos ou manuais que ainda não existem na API.
+      for (final itemLocal in locais.values.toList()) {
+        if (_usuarioIdAtual != usuarioId) return;
+        if (idsRemotos.contains(itemLocal.id)) continue;
+
+        try {
+          final itemRemoto = await _criarItemRemoto(itemLocal);
+          idsRemotos.add(itemRemoto.id);
+          _substituirIdItem(itemLocal.id, itemRemoto);
+          itensApi.add(itemRemoto);
+        } catch (erro) {
+          debugPrint('Não foi possível sincronizar o item local: $erro');
+        }
+      }
+
+      if (_usuarioIdAtual != usuarioId) return;
+      _mesclarItensDaApi(itensApi);
+      _salvarEstadoPersistido();
+      notifyListeners();
+    } catch (erro) {
+      debugPrint('Não foi possível carregar a biblioteca da API: $erro');
+    }
+  }
+
+  Future<ItemRoteiro> _criarItemRemoto(ItemRoteiro item) {
+    return _criacaoRemotaEmAndamento.putIfAbsent(item.id, () async {
+      try {
+        return await ItemSalvoSyncService.instance.criarItem(item);
+      } finally {
+        _criacaoRemotaEmAndamento.remove(item.id);
+      }
+    });
+  }
+
+  void _mesclarItensDaApi(List<ItemRoteiro> itensApi) {
+    final idsApi = itensApi.map((item) => item.id).toSet();
+    final sugestoesLocais = {
+      for (final item in _sugestoesGlobais) item.id: item,
+    };
+    final itensEmRoteiros = <String>{};
+    for (final roteiro in _roteiros) {
+      for (var indice = 0; indice < roteiro.itens.length; indice++) {
+        final local = roteiro.itens[indice];
+        final remoto = _buscarItem(itensApi, local.id);
+        if (remoto == null) continue;
+        roteiro.itens[indice] = _combinarItemRemoto(remoto, local);
+        itensEmRoteiros.add(remoto.id);
+      }
+    }
+
+    for (var indice = 0; indice < _standByCapturas.length; indice++) {
+      final local = _standByCapturas[indice];
+      final remoto = _buscarItem(itensApi, local.id);
+      if (remoto != null) {
+        _standByCapturas[indice] = _combinarItemRemoto(remoto, local);
+      }
+    }
+
+    _sugestoesGlobais.removeWhere((item) => idsApi.contains(item.id));
+    for (final remoto in itensApi.reversed) {
+      final estaEmRoteiro = itensEmRoteiros.contains(remoto.id);
+      final estaEmStandBy = _standByCapturas.any(
+        (item) => item.id == remoto.id,
+      );
+      if (!estaEmRoteiro && !estaEmStandBy) {
+        final local = sugestoesLocais[remoto.id];
+        _sugestoesGlobais.insert(
+          0,
+          local == null ? remoto : _combinarItemRemoto(remoto, local),
+        );
+      }
+    }
+  }
+
+  ItemRoteiro? _buscarItem(List<ItemRoteiro> itens, String id) {
+    for (final item in itens) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
+
+  ItemRoteiro _combinarItemRemoto(ItemRoteiro remoto, ItemRoteiro local) =>
+      ItemRoteiro(
+        id: remoto.id,
+        roteiroId: local.roteiroId,
+        categoria: remoto.categoria,
+        nome: remoto.nome,
+        subtitulo: remoto.subtitulo,
+        localNome: remoto.localNome,
+        bairroOuRegiao: remoto.bairroOuRegiao,
+        endereco: remoto.endereco,
+        latitude: remoto.latitude,
+        longitude: remoto.longitude,
+        diaPrevisto: local.diaPrevisto,
+        horarioInicio: remoto.horarioInicio,
+        duracaoMinutos: remoto.duracaoMinutos,
+        precoEstimado: remoto.precoEstimado,
+        moeda: remoto.moeda,
+        precoEmReais: remoto.precoEmReais,
+        pagoAntecipadamente: remoto.pagoAntecipadamente,
+        codigoReserva: remoto.codigoReserva,
+        status: remoto.status,
+        prioridade: local.prioridade,
+        avaliacao: remoto.avaliacao,
+        linkExterno: remoto.linkExterno,
+        tags: _preservarOrigemLocal(remoto.tags, local.tags),
+        comentario: remoto.comentario,
+        certeza: remoto.certeza,
+        requerIngresso: remoto.requerIngresso,
+        ingressoAdquirido: remoto.ingressoAdquirido,
+        tipoAgendamento: remoto.tipoAgendamento,
+        dataFixa: remoto.dataFixa,
+        validoDe: remoto.validoDe,
+        validoAte: remoto.validoAte,
+      );
+
+  List<String> _preservarOrigemLocal(
+    List<String> tagsRemotas,
+    List<String> tagsLocais,
+  ) {
+    const marcadoresOrigem = {'CAMERA', 'CÂMERA', 'GALERIA', 'MANUAL', 'PRINT'};
+    final resultado = [...tagsRemotas];
+    for (final tag in tagsLocais) {
+      final normalizada = tag.trim().toUpperCase();
+      if (marcadoresOrigem.contains(normalizada) &&
+          !resultado.any(
+            (existente) => existente.toUpperCase() == normalizada,
+          )) {
+        resultado.add(tag);
+      }
+    }
+    return resultado;
+  }
+
+  void _substituirIdItem(String idAntigo, ItemRoteiro remoto) {
+    for (var indice = 0; indice < _sugestoesGlobais.length; indice++) {
+      final local = _sugestoesGlobais[indice];
+      if (local.id == idAntigo) {
+        _sugestoesGlobais[indice] = _combinarItemRemoto(remoto, local);
+      }
+    }
+    for (var indice = 0; indice < _standByCapturas.length; indice++) {
+      final local = _standByCapturas[indice];
+      if (local.id == idAntigo) {
+        _standByCapturas[indice] = _combinarItemRemoto(remoto, local);
+      }
+    }
+    for (final roteiro in _roteiros) {
+      for (var indice = 0; indice < roteiro.itens.length; indice++) {
+        final local = roteiro.itens[indice];
+        if (local.id == idAntigo) {
+          roteiro.itens[indice] = _combinarItemRemoto(remoto, local);
+        }
+      }
+    }
+    _salvarEstadoPersistido();
+    notifyListeners();
+  }
+
+  void _resetarEstadoEmMemoria() {
+    _roteiros = [];
+    _snapshotLocalCarregado = null;
+    _revisaoPersistencia = 0;
+    _datasInicioPorRoteiro.clear();
+    _exibirDiaComData = false;
+    _modoInclusaoPadrao = ModoInclusaoPadrao.camera;
+    _perfilResolucaoCamera = PerfilResolucaoCamera.padrao12Mp;
+    _politicaRedeEnvio = PoliticaRedeEnvio.apenasWifi;
+    _moedaPreferida = MoedaPreferida.brl;
+    _sugestoesGlobais.clear();
+    _standByCapturas.clear();
+    AppColors.modoDaltonico = false;
+  }
+
+  String? get _chavePersistenciaAtual {
+    final usuarioId = _usuarioIdAtual;
+    if (usuarioId == null) return null;
+    return '$_prefixoPersistenciaPorUsuario$usuarioId';
+  }
+
+  void _carregarEstadoPersistido() {
+    final chave = _chavePersistenciaAtual;
+    if (chave == null) return;
+
+    final raw = lerPersistenciaLocal(chave);
+    if (raw == null || raw.trim().isEmpty) return;
+    _snapshotLocalCarregado = raw;
+    _aplicarSnapshotEmMemoria(raw);
+  }
+
+  bool _aplicarSnapshotEmMemoria(String raw, {bool limparAntes = false}) {
+    final dynamic decodedValue;
+    try {
+      decodedValue = jsonDecode(raw);
+    } catch (erro) {
+      debugPrint('O estado salvo da conta contém JSON inválido: $erro');
+      return false;
+    }
+    if (decodedValue is! Map<String, dynamic>) return false;
+
+    if (limparAntes) _resetarEstadoEmMemoria();
+
+    try {
+      final decoded = decodedValue;
 
       final rawRoteiros = decoded['roteiros'];
       if (rawRoteiros is List) {
-        _roteiros = [
-          for (final entry in rawRoteiros)
-            if (entry is Map<String, dynamic>) roteiroDeJson(entry),
-        ];
-      }
-      if (_roteiros.isEmpty) {
-        _roteiros = MockRoteirosData.gerarRoteirosComItens();
-        _salvarEstadoPersistido();
+        final roteiros = <RoteiroModel>[];
+        for (final entry in rawRoteiros) {
+          if (entry is! Map<String, dynamic>) continue;
+          try {
+            roteiros.add(roteiroDeJson(entry));
+          } catch (erro) {
+            debugPrint('Um roteiro salvo não pôde ser restaurado: $erro');
+          }
+        }
+        _roteiros = roteiros;
       }
 
       final rawDatas = decoded['datasInicioPorRoteiro'];
-      _datasInicioPorRoteiro.clear();
       if (rawDatas is Map<String, dynamic>) {
         for (final entry in rawDatas.entries) {
           final parsed = DateTime.tryParse(entry.value?.toString() ?? '');
@@ -372,33 +756,58 @@ class StaAppState extends ChangeNotifier {
       );
 
       final rawSugestoes = decoded['sugestoesGlobais'];
-      _sugestoesGlobais.clear();
       if (rawSugestoes is List) {
         for (final entry in rawSugestoes) {
           if (entry is Map<String, dynamic>) {
-            _sugestoesGlobais.add(itemDeJson(entry));
+            try {
+              _sugestoesGlobais.add(itemDeJson(entry));
+            } catch (erro) {
+              debugPrint('Uma sugestão salva foi ignorada: $erro');
+            }
           }
         }
       }
 
       final rawStandBy = decoded['standByCapturas'];
-      _standByCapturas.clear();
       if (rawStandBy is List) {
         for (final entry in rawStandBy) {
           if (entry is Map<String, dynamic>) {
-            _standByCapturas.add(itemDeJson(entry));
+            try {
+              _standByCapturas.add(itemDeJson(entry));
+            } catch (erro) {
+              debugPrint('Um item em espera foi ignorado: $erro');
+            }
           }
         }
       }
 
       AppColors.modoDaltonico = decoded['modoDaltonico'] == true;
-    } catch (_) {}
+      return true;
+    } catch (erro) {
+      // Preserva os dados que já foram restaurados e registra o erro para
+      // impedir que um único campo malformado apague a conta inteira.
+      debugPrint('Parte do estado salvo não pôde ser restaurada: $erro');
+      return false;
+    }
   }
 
   void _salvarEstadoPersistido() {
+    final chave = _chavePersistenciaAtual;
+    if (chave == null) return;
+
     try {
-      gravarPersistenciaLocal(_chavePersistencia, exportarSnapshotJson());
+      final snapshot = exportarSnapshotJson();
+      _gravarSnapshotLocal(snapshot, chave: chave);
+      _revisaoPersistencia++;
+      EstadoAppSyncService.instance.salvarSemBloquearInterface(snapshot);
     } catch (_) {}
+  }
+
+  void _gravarSnapshotLocal(String snapshot, {String? chave}) {
+    final chaveFinal = chave ?? _chavePersistenciaAtual;
+    if (chaveFinal == null) return;
+    gravarPersistenciaLocal(chaveFinal, snapshot);
+    _snapshotLocalCarregado = snapshot;
   }
 
   void persistirAgora() {
@@ -499,6 +908,7 @@ class StaAppState extends ChangeNotifier {
     _standByCapturas.removeWhere((i) => i.id == item.id);
     _salvarEstadoPersistido();
     notifyListeners();
+    unawaited(_sincronizarNovoItem(item));
   }
 
   void definirModoInclusaoPadrao(ModoInclusaoPadrao novoModo) {
@@ -534,6 +944,61 @@ class StaAppState extends ChangeNotifier {
     _sugestoesGlobais.insert(0, item);
     _salvarEstadoPersistido();
     notifyListeners();
+    unawaited(_sincronizarNovoItem(item));
+  }
+
+  Future<void> _sincronizarNovoItem(ItemRoteiro item) async {
+    // IDs GUID de capturas já foram criados pelo worker e já existem na API.
+    if (RegExp(r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')
+        .hasMatch(item.id)) {
+      return;
+    }
+
+    final usuarioIdDaOperacao = _usuarioIdAtual;
+    if (usuarioIdDaOperacao == null) return;
+
+    try {
+      final remoto = await _criarItemRemoto(item);
+      if (_usuarioIdAtual != usuarioIdDaOperacao) return;
+      _substituirIdItem(item.id, remoto);
+    } catch (erro) {
+      debugPrint('Item mantido neste aparelho; envio à API falhou: $erro');
+    }
+  }
+
+  /// Atualiza um item existente em qualquer coleção local sem criar outro ID.
+  /// Retorna false quando o item já não está salvo no estado atual.
+  bool atualizarItemSalvo(ItemRoteiro atualizado) {
+    if (atualizado.id.trim().isEmpty) return false;
+
+    var encontrado = false;
+    for (var indice = 0; indice < _sugestoesGlobais.length; indice++) {
+      if (_sugestoesGlobais[indice].id == atualizado.id) {
+        _sugestoesGlobais[indice] = atualizado;
+        encontrado = true;
+      }
+    }
+
+    for (var indice = 0; indice < _standByCapturas.length; indice++) {
+      if (_standByCapturas[indice].id == atualizado.id) {
+        _standByCapturas[indice] = atualizado;
+        encontrado = true;
+      }
+    }
+
+    for (final roteiro in _roteiros) {
+      for (var indice = 0; indice < roteiro.itens.length; indice++) {
+        if (roteiro.itens[indice].id == atualizado.id) {
+          roteiro.itens[indice] = atualizado;
+          encontrado = true;
+        }
+      }
+    }
+
+    if (!encontrado) return false;
+    _salvarEstadoPersistido();
+    notifyListeners();
+    return true;
   }
 
   void removerSugestaoGlobal(String itemId) {
@@ -547,6 +1012,7 @@ class StaAppState extends ChangeNotifier {
     _standByCapturas.insert(0, item);
     _salvarEstadoPersistido();
     notifyListeners();
+    unawaited(_sincronizarNovoItem(item));
   }
 
   ItemRoteiro? recuperarDoStandBy(
@@ -582,7 +1048,9 @@ class StaAppState extends ChangeNotifier {
 
   void removerRoteiros(Set<String> idsRoteiros) {
     if (idsRoteiros.isEmpty) return;
-    final removidos = roteiros.where((r) => idsRoteiros.contains(r.id)).toList();
+    final removidos = roteiros
+        .where((r) => idsRoteiros.contains(r.id))
+        .toList();
     if (removidos.isEmpty) return;
 
     roteiros.removeWhere((r) => idsRoteiros.contains(r.id));

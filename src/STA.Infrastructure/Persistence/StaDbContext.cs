@@ -7,6 +7,7 @@ public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbCon
 {
     public DbSet<Usuario> Usuarios => Set<Usuario>();
     public DbSet<Roteiro> Roteiros => Set<Roteiro>();
+    public DbSet<EstadoUsuarioApp> EstadosUsuariosApp => Set<EstadoUsuarioApp>();
 
     // Modelo legado, mantido durante a migração.
     public DbSet<ItemRoteiro> ItensRoteiro => Set<ItemRoteiro>();
@@ -35,6 +36,18 @@ public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbCon
             entity.Property(u => u.GoogleSubjectId).HasMaxLength(256);
             entity.HasIndex(u => u.GoogleSubjectId);
             entity.Property(u => u.AvatarUrl).HasMaxLength(512);
+        });
+
+        modelBuilder.Entity<EstadoUsuarioApp>(entity =>
+        {
+            entity.ToTable("estados_usuarios_app");
+            entity.HasKey(x => x.UsuarioId);
+            entity.Property(x => x.SnapshotJson).HasColumnType("jsonb").IsRequired();
+            entity.Property(x => x.AtualizadoEm).IsRequired();
+            entity.HasOne(x => x.Usuario)
+                .WithOne(u => u.EstadoApp)
+                .HasForeignKey<EstadoUsuarioApp>(x => x.UsuarioId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Roteiro>(entity =>

@@ -282,6 +282,8 @@ app.MapSelfArrangeEndpoints();
 app.MapAuthEndpoints();
 app.MapExtracaoEndpoints();
 app.MapRoteirosEndpoints();
+app.MapItemSalvoEndpoints();
+app.MapEstadoUsuarioAppEndpoints();
 
 // Endpoint de exemplo para testar extração de print via multipart/form-data
 app.MapPost("/api/extracao/print", async (

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Claims;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using STA.Domain.Entities;
@@ -16,13 +17,16 @@ public static class RoteirosEndpoints
             .WithTags("Roteiros")
             .RequireAuthorization();
 
-        roteirosGroup.MapPost("/", async (CriarRoteiroRequest request, StaDbContext db, CancellationToken ct) =>
+        roteirosGroup.MapPost("/", async (CriarRoteiroRequest request, ClaimsPrincipal usuario, StaDbContext db, CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(request.Nome))
                 return Results.BadRequest(new { mensagem = "O nome do roteiro é obrigatório." });
 
             var roteiro = new Roteiro
             {
+                UsuarioId = usuarioId,
                 Nome = request.Nome.Trim(),
                 Destino = string.IsNullOrWhiteSpace(request.Destino) ? null : request.Destino.Trim(),
                 Descricao = string.IsNullOrWhiteSpace(request.Descricao) ? null : request.Descricao.Trim()
@@ -44,11 +48,13 @@ public static class RoteirosEndpoints
         roteirosGroup.MapPatch("/{id:guid}", async (
             Guid id,
             AtualizarRoteiroRequest request,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var roteiro = await db.Roteiros
-                .FirstOrDefaultAsync(r => r.Id == id, ct);
+                .FirstOrDefaultAsync(r => r.Id == id && r.UsuarioId == usuarioId, ct);
 
             if (roteiro is null)
                 return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
@@ -83,11 +89,13 @@ public static class RoteirosEndpoints
 
         roteirosGroup.MapDelete("/{id:guid}", async (
             Guid id,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var roteiro = await db.Roteiros
-                .FirstOrDefaultAsync(r => r.Id == id, ct);
+                .FirstOrDefaultAsync(r => r.Id == id && r.UsuarioId == usuarioId, ct);
 
             if (roteiro is null)
                 return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
@@ -101,13 +109,15 @@ public static class RoteirosEndpoints
         roteirosGroup.MapPost("/{id:guid}/duplicar", async (
             Guid id,
             DuplicarRoteiroRequest? request,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var roteiroOriginal = await db.Roteiros
                 .AsNoTracking()
                 .Include(r => r.Itens)
-                .FirstOrDefaultAsync(r => r.Id == id, ct);
+                .FirstOrDefaultAsync(r => r.Id == id && r.UsuarioId == usuarioId, ct);
 
             if (roteiroOriginal is null)
                 return Results.NotFound(new { mensagem = "Roteiro original não encontrado." });
@@ -129,6 +139,7 @@ public static class RoteirosEndpoints
 
             var roteiroClonado = new Roteiro
             {
+                UsuarioId = usuarioId,
                 Nome = nomeNovo,
                 Destino = destinoNovo,
                 Descricao = descricaoNova,
@@ -195,10 +206,13 @@ public static class RoteirosEndpoints
             ));
         });
 
-        roteirosGroup.MapGet("/", async (StaDbContext db, CancellationToken ct) =>
+        roteirosGroup.MapGet("/", async (ClaimsPrincipal usuario, StaDbContext db, CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var roteiros = await db.Roteiros
                 .AsNoTracking()
+                .Where(r => r.UsuarioId == usuarioId)
                 .OrderByDescending(r => r.CriadoEm)
                 .Select(r => new RoteiroResumoResponse(
                     r.Id,
@@ -214,12 +228,14 @@ public static class RoteirosEndpoints
             return Results.Ok(roteiros);
         });
 
-        roteirosGroup.MapGet("/{id:guid}", async (Guid id, StaDbContext db, CancellationToken ct) =>
+        roteirosGroup.MapGet("/{id:guid}", async (Guid id, ClaimsPrincipal usuario, StaDbContext db, CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var roteiro = await db.Roteiros
                 .AsNoTracking()
                 .Include(r => r.Itens)
-                .FirstOrDefaultAsync(r => r.Id == id, ct);
+                .FirstOrDefaultAsync(r => r.Id == id && r.UsuarioId == usuarioId, ct);
 
             if (roteiro is null)
                 return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
@@ -247,12 +263,14 @@ public static class RoteirosEndpoints
             ));
         });
 
-        roteirosGroup.MapGet("/{id:guid}/resumo-por-dia", async (Guid id, StaDbContext db, CancellationToken ct) =>
+        roteirosGroup.MapGet("/{id:guid}/resumo-por-dia", async (Guid id, ClaimsPrincipal usuario, StaDbContext db, CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var roteiro = await db.Roteiros
                 .AsNoTracking()
                 .Include(r => r.Itens)
-                .FirstOrDefaultAsync(r => r.Id == id, ct);
+                .FirstOrDefaultAsync(r => r.Id == id && r.UsuarioId == usuarioId, ct);
 
             if (roteiro is null)
                 return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
@@ -265,12 +283,14 @@ public static class RoteirosEndpoints
             ));
         });
 
-        roteirosGroup.MapGet("/{id:guid}/resumo-financeiro", async (Guid id, StaDbContext db, CancellationToken ct) =>
+        roteirosGroup.MapGet("/{id:guid}/resumo-financeiro", async (Guid id, ClaimsPrincipal usuario, StaDbContext db, CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var roteiro = await db.Roteiros
                 .AsNoTracking()
                 .Include(r => r.Itens)
-                .FirstOrDefaultAsync(r => r.Id == id, ct);
+                .FirstOrDefaultAsync(r => r.Id == id && r.UsuarioId == usuarioId, ct);
 
             if (roteiro is null)
                 return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
@@ -285,13 +305,15 @@ public static class RoteirosEndpoints
         roteirosGroup.MapGet("/{id:guid}/exportar", async (
             Guid id,
             string? formato,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var roteiro = await db.Roteiros
                 .AsNoTracking()
                 .Include(r => r.Itens)
-                .FirstOrDefaultAsync(r => r.Id == id, ct);
+                .FirstOrDefaultAsync(r => r.Id == id && r.UsuarioId == usuarioId, ct);
 
             if (roteiro is null)
                 return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
@@ -335,12 +357,14 @@ public static class RoteirosEndpoints
         itensGroup.MapPost("/", async (
             Guid roteiroId,
             CriarItemManualRequest request,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var roteiro = await db.Roteiros
                 .AsNoTracking()
-                .FirstOrDefaultAsync(r => r.Id == roteiroId, ct);
+                .FirstOrDefaultAsync(r => r.Id == roteiroId && r.UsuarioId == usuarioId, ct);
 
             if (roteiro is null)
                 return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
@@ -418,11 +442,13 @@ public static class RoteirosEndpoints
             string? categoria,
             string? origem,
             bool? apenasDuplicatas,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var roteiroExiste = await db.Roteiros
-                .AnyAsync(r => r.Id == roteiroId, ct);
+                .AnyAsync(r => r.Id == roteiroId && r.UsuarioId == usuarioId, ct);
 
             if (!roteiroExiste)
                 return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
@@ -477,9 +503,11 @@ public static class RoteirosEndpoints
         itensGroup.MapPut("/reordenar", async (
             Guid roteiroId,
             ReordenarItensRequest request,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             if (request.ItemIds is null || request.ItemIds.Count == 0)
                 return Results.BadRequest(new { mensagem = "Informe ao menos um item em ItemIds." });
 
@@ -490,7 +518,7 @@ public static class RoteirosEndpoints
                 return Results.BadRequest(new { mensagem = "O dia do roteiro deve ser maior ou igual a 1." });
 
             var roteiroExiste = await db.Roteiros
-                .AnyAsync(r => r.Id == roteiroId, ct);
+                .AnyAsync(r => r.Id == roteiroId && r.UsuarioId == usuarioId, ct);
 
             if (!roteiroExiste)
                 return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
@@ -530,11 +558,13 @@ public static class RoteirosEndpoints
             Guid roteiroId,
             Guid itemId,
             AtualizarItemRequest request,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var item = await db.ItensRoteiro
-                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId, ct);
+                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId && i.Roteiro.UsuarioId == usuarioId, ct);
 
             if (item is null)
                 return Results.NotFound(new { mensagem = "Item não encontrado neste roteiro." });
@@ -587,12 +617,14 @@ public static class RoteirosEndpoints
         itensGroup.MapGet("/{itemId:guid}/imagem", async (
             Guid roteiroId,
             Guid itemId,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var item = await db.ItensRoteiro
                 .AsNoTracking()
-                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId, ct);
+                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId && i.Roteiro.UsuarioId == usuarioId, ct);
 
             if (item is null)
                 return Results.NotFound(new { mensagem = "Item não encontrado neste roteiro." });
@@ -622,9 +654,11 @@ public static class RoteirosEndpoints
             Guid roteiroId,
             Guid itemId,
             AtualizarCronogramaItemRequest request,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             if (request.Dia.HasValue && request.Dia.Value < 1)
                 return Results.BadRequest(new { mensagem = "O dia do roteiro deve ser maior ou igual a 1." });
 
@@ -632,7 +666,7 @@ public static class RoteirosEndpoints
                 return Results.BadRequest(new { mensagem = "A ordem do item deve ser maior ou igual a 1." });
 
             var item = await db.ItensRoteiro
-                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId, ct);
+                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId && i.Roteiro.UsuarioId == usuarioId, ct);
 
             if (item is null)
                 return Results.NotFound(new { mensagem = "Item não encontrado neste roteiro." });
@@ -650,18 +684,20 @@ public static class RoteirosEndpoints
             Guid roteiroId,
             Guid itemId,
             AtualizarGeolocalizacaoItemRequest? request,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var roteiro = await db.Roteiros
                 .AsNoTracking()
-                .FirstOrDefaultAsync(r => r.Id == roteiroId, ct);
+                .FirstOrDefaultAsync(r => r.Id == roteiroId && r.UsuarioId == usuarioId, ct);
 
             if (roteiro is null)
                 return Results.NotFound(new { mensagem = "Roteiro não encontrado." });
 
             var item = await db.ItensRoteiro
-                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId, ct);
+                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId && i.Roteiro.UsuarioId == usuarioId, ct);
 
             if (item is null)
                 return Results.NotFound(new { mensagem = "Item não encontrado neste roteiro." });
@@ -696,9 +732,11 @@ public static class RoteirosEndpoints
             Guid roteiroId,
             Guid itemId,
             RevisarItemRequest request,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             if (request.Dia.HasValue && request.Dia.Value < 1)
                 return Results.BadRequest(new { mensagem = "O dia do roteiro deve ser maior ou igual a 1." });
 
@@ -711,10 +749,10 @@ public static class RoteirosEndpoints
 
             var roteiro = await db.Roteiros
                 .AsNoTracking()
-                .FirstOrDefaultAsync(r => r.Id == roteiroId, ct);
+                .FirstOrDefaultAsync(r => r.Id == roteiroId && r.UsuarioId == usuarioId, ct);
 
             var item = await db.ItensRoteiro
-                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId, ct);
+                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId && i.Roteiro.UsuarioId == usuarioId, ct);
 
             if (item is null)
                 return Results.NotFound(new { mensagem = "Item não encontrado neste roteiro." });
@@ -797,11 +835,13 @@ public static class RoteirosEndpoints
         itensGroup.MapDelete("/{itemId:guid}", async (
             Guid roteiroId,
             Guid itemId,
-            StaDbContext db,
+            ClaimsPrincipal usuario, StaDbContext db,
             CancellationToken ct) =>
         {
+            if (!TentarObterUsuarioId(usuario, out var usuarioId))
+                return Results.Unauthorized();
             var item = await db.ItensRoteiro
-                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId, ct);
+                .FirstOrDefaultAsync(i => i.Id == itemId && i.RoteiroId == roteiroId && i.Roteiro.UsuarioId == usuarioId, ct);
 
             if (item is null)
                 return Results.NotFound(new { mensagem = "Item não encontrado neste roteiro." });
@@ -811,6 +851,15 @@ public static class RoteirosEndpoints
 
             return Results.NoContent();
         });
+    }
+
+    private static bool TentarObterUsuarioId(ClaimsPrincipal principal, out Guid usuarioId)
+    {
+        var valor = principal.FindFirst("usuario_id")?.Value
+            ?? principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
+            ?? principal.FindFirst("sub")?.Value;
+
+        return Guid.TryParse(valor, out usuarioId);
     }
 
     private static string GerarMarkdownRoteiro(
