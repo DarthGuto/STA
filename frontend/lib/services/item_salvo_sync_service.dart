@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:frontend/main.dart';
 import 'package:frontend/services/auth_service.dart';
-import 'package:frontend/state/app_state.dart';
+import 'package:frontend/services/taxa_cambio_service.dart';
 import 'package:http/http.dart' as http;
 
 class ItemSalvoSyncService {
@@ -85,6 +85,8 @@ class ItemSalvoSyncService {
     required bool certeza,
     required bool requerIngresso,
     required bool ingressoAdquirido,
+    required StatusPagamentoItem statusPagamento,
+    required EstadoIngressoItem? estadoIngressoAntesPagamento,
     required TipoAgendamentoItem tipoAgendamento,
     required DateTime? dataFixa,
     required String horarioFixo,
@@ -98,6 +100,8 @@ class ItemSalvoSyncService {
         'certeza': certeza,
         'requerIngresso': requerIngresso,
         'ingressoAdquirido': ingressoAdquirido,
+        'statusPagamento': statusPagamento.name,
+        'estadoIngressoAntesPagamento': estadoIngressoAntesPagamento?.name,
         'tipoAgendamento': _tipoAgendamento(tipoAgendamento),
         'dataFixa': _data(dataFixa),
         'horarioFixo': horarioFixo,
@@ -158,6 +162,8 @@ class ItemSalvoSyncService {
     'certeza': item.certeza,
     'requerIngresso': item.requerIngresso,
     'ingressoAdquirido': item.ingressoAdquirido,
+    'statusPagamento': item.statusPagamento.name,
+    'estadoIngressoAntesPagamento': item.estadoIngressoAntesPagamento?.name,
     'tipoAgendamento': _tipoAgendamento(item.tipoAgendamento),
     'dataFixa': _data(item.dataFixa),
     'horarioFixo': item.tipoAgendamento == TipoAgendamentoItem.dataFixa
@@ -193,10 +199,6 @@ class ItemSalvoSyncService {
     );
     final preco = (json['valorEstimado'] as num?)?.toDouble() ?? 0.0;
     final moeda = (json['moeda'] ?? 'BRL').toString();
-    final moedaInfo = MoedaPreferida.values.firstWhere(
-      (valor) => valor.codigo.toLowerCase() == moeda.toLowerCase(),
-      orElse: () => MoedaPreferida.brl,
-    );
     final nome = (json['nome'] ?? itemLocal?.nome ?? 'Item salvo').toString();
     final enderecoBruto = (json['endereco'] ?? '').toString();
     final endereco = _enderecoEhMarcadorOrigem(enderecoBruto)
@@ -245,13 +247,32 @@ class ItemSalvoSyncService {
           60,
       precoEstimado: preco,
       moeda: moeda,
-      precoEmReais: preco * moedaInfo.taxaParaBrl,
-      pagoAntecipadamente: json['ingressoAdquirido'] == true,
+      precoEmReais:
+          TaxaCambioService.instance.converter(preco, moeda, 'BRL') ?? 0,
+      pagoAntecipadamente:
+          json['statusPagamento'] == 'Pago' ||
+          json['statusPagamento'] == StatusPagamentoItem.pago.name,
+      statusPagamento: StatusPagamentoItem.values.firstWhere(
+        (status) =>
+            status.name == json['statusPagamento'] ||
+            switch (status) {
+              StatusPagamentoItem.gratuito =>
+                json['statusPagamento'] == 'Gratuito',
+              StatusPagamentoItem.aguardandoPagamento =>
+                json['statusPagamento'] == 'AguardandoPagamento',
+              StatusPagamentoItem.pago => json['statusPagamento'] == 'Pago',
+            },
+        orElse: () =>
+            itemLocal?.statusPagamento ??
+            (preco > 0
+                ? StatusPagamentoItem.aguardandoPagamento
+                : StatusPagamentoItem.gratuito),
+      ),
       codigoReserva: itemLocal?.codigoReserva ?? '',
       status:
           json['compromisso'] == 'Confirmado' ||
               json['compromisso'] == 'ConfirmadoComRequisito'
-          ? 'Confirmado'
+          ? 'Imprescindível'
           : 'Desejado',
       prioridade: itemLocal?.prioridade ?? 1,
       avaliacao: itemLocal?.avaliacao ?? 0,
@@ -261,6 +282,17 @@ class ItemSalvoSyncService {
       certeza: json['certeza'] == true,
       requerIngresso: json['requerIngresso'] == true,
       ingressoAdquirido: json['ingressoAdquirido'] == true,
+      estadoIngressoAntesPagamento:
+          EstadoIngressoItem.values.where((estado) {
+            final remoto = json['estadoIngressoAntesPagamento']?.toString();
+            return estado.name == remoto ||
+                switch (estado) {
+                  EstadoIngressoItem.entradaLivre => remoto == 'EntradaLivre',
+                  EstadoIngressoItem.necessario => remoto == 'Necessario',
+                  EstadoIngressoItem.obtido => remoto == 'Obtido',
+                };
+          }).firstOrNull ??
+          itemLocal?.estadoIngressoAntesPagamento,
       tipoAgendamento: tipo,
       dataFixa: DateTime.tryParse((json['dataFixa'] ?? '').toString()),
       validoDe: DateTime.tryParse((json['validoDe'] ?? '').toString()),

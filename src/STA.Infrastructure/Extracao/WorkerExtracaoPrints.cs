@@ -186,6 +186,9 @@ public sealed class WorkerExtracaoPrints(
                     CategoriaAlternativa = extraido.CategoriaAlternativa?.ToString(),
                     Endereco = enderecoLimpo,
                     ValorEstimado = extraido.ValorEstimado,
+                    StatusPagamento = extraido.ValorEstimado > 0
+                        ? StatusPagamentoItem.AguardandoPagamento
+                        : StatusPagamentoItem.Gratuito,
                     Moeda = string.IsNullOrWhiteSpace(extraido.Moeda)
                         ? null
                         : extraido.Moeda.Trim().ToUpperInvariant(),

@@ -7,6 +7,7 @@ import 'package:frontend/main.dart';
 import 'package:frontend/screens/incluir_item_screen.dart';
 import 'package:frontend/state/app_state.dart';
 import 'package:frontend/services/item_salvo_sync_service.dart';
+import 'package:frontend/widgets/item_detalhe_sheet.dart';
 
 class RoteiroDetalheScreen extends StatefulWidget {
   final RoteiroModel roteiro;
@@ -21,7 +22,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
   int _diaSelecionado = 0; // 0 = Todos os dias
   CategoriaItem? _categoriaFiltro;
   String _busca = '';
-  bool _apenasNaoPagos = false;
+  bool _apenasAguardandoPagamento = false;
   final TextEditingController _buscaController = TextEditingController();
   final TextEditingController _editorNomeController = TextEditingController();
   final TextEditingController _editorDescricaoController =
@@ -79,42 +80,6 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
         : item.nome;
   }
 
-  String _localizacaoVisivel(ItemRoteiro item) {
-    final local = _localVisivel(item);
-    final bairro = item.bairroOuRegiao.trim();
-    return bairro.isEmpty || bairro.toLowerCase() == local.toLowerCase()
-        ? local
-        : '$local — $bairro';
-  }
-
-  String? _origemDoItem(ItemRoteiro item) {
-    final marcadores = item.tags.map((tag) => tag.trim().toUpperCase());
-    final endereco = item.endereco.toUpperCase();
-    if (marcadores.any(
-          (tag) => tag.contains('CAMERA') || tag.contains('CÂMERA'),
-        ) ||
-        endereco.contains('IDENTIFICADO VIA CAMERA') ||
-        endereco.contains('IDENTIFICADO VIA CÂMERA')) {
-      return 'Câmera';
-    }
-    if (marcadores.any((tag) => tag == 'MANUAL') ||
-        endereco == 'ENTRADA MANUAL') {
-      return 'Inclusão manual';
-    }
-    if (marcadores.any(
-      (tag) => tag == 'GALERIA' || tag == 'PRINT' || tag == 'DIGITALIZADO',
-    )) {
-      return 'Galeria ou arquivo';
-    }
-    return null;
-  }
-
-  IconData _iconeOrigem(String origem) => switch (origem) {
-    'Câmera' => Icons.photo_camera_outlined,
-    'Inclusão manual' => Icons.edit_outlined,
-    _ => Icons.image_outlined,
-  };
-
   List<ItemRoteiro> get _itensFiltrados {
     return widget.roteiro.itens.where((item) {
       if (_diaSelecionado != 0 && item.diaPrevisto != _diaSelecionado) {
@@ -123,7 +88,8 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
       if (_categoriaFiltro != null && item.categoria != _categoriaFiltro) {
         return false;
       }
-      if (_apenasNaoPagos && item.pagoAntecipadamente) {
+      if (_apenasAguardandoPagamento &&
+          item.statusPagamento != StatusPagamentoItem.aguardandoPagamento) {
         return false;
       }
       if (_busca.trim().isNotEmpty) {
@@ -145,22 +111,32 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
     });
   }
 
-  double get _totalNaMoedaPreferida {
-    return _itensFiltrados.fold<double>(
-      0,
-      (acc, item) => acc + StaAppState.instance.valorItemNaMoedaPreferida(item),
-    );
+  ({double total, int semCotacao}) _somarNaMoedaPreferida(
+    Iterable<ItemRoteiro> itens,
+  ) {
+    var total = 0.0;
+    var semCotacao = 0;
+    for (final item in itens) {
+      final valor = StaAppState.instance.valorItemNaMoedaPreferida(item);
+      if (valor == null) {
+        semCotacao++;
+        continue;
+      }
+      total += valor;
+    }
+    return (total: total, semCotacao: semCotacao);
   }
 
-  double get _totalAPagarNaMoedaPreferida {
-    return _itensFiltrados
-        .where((i) => !i.pagoAntecipadamente)
-        .fold<double>(
-          0,
-          (acc, item) =>
-              acc + StaAppState.instance.valorItemNaMoedaPreferida(item),
-        );
-  }
+  ({double total, int semCotacao}) get _resumoTotalNaMoedaPreferida =>
+      _somarNaMoedaPreferida(_itensFiltrados);
+
+  ({double total, int semCotacao}) get _resumoAPagarNaMoedaPreferida =>
+      _somarNaMoedaPreferida(
+        _itensFiltrados.where(
+          (item) =>
+              item.statusPagamento == StatusPagamentoItem.aguardandoPagamento,
+        ),
+      );
 
   String _formatarDuracao(int minutos) {
     if (minutos >= 480) return 'Dia inteiro';
@@ -445,8 +421,9 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                               ? custo
                               : item.precoEmReais,
                           pagoAntecipadamente: item.pagoAntecipadamente,
+                          statusPagamento: item.statusPagamento,
                           codigoReserva: item.codigoReserva,
-                          status: item.certeza ? 'Confirmado' : 'Desejado',
+                          status: item.certeza ? 'Imprescindível' : 'Desejado',
                           prioridade: item.prioridade,
                           avaliacao: item.avaliacao,
                           linkExterno: item.linkExterno,
@@ -455,6 +432,8 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                           certeza: item.certeza,
                           requerIngresso: item.requerIngresso,
                           ingressoAdquirido: item.ingressoAdquirido,
+                          estadoIngressoAntesPagamento:
+                              item.estadoIngressoAntesPagamento,
                           tipoAgendamento: item.tipoAgendamento,
                           dataFixa: item.dataFixa,
                           validoDe: item.validoDe,
@@ -480,6 +459,8 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
         certeza: atualizado.certeza,
         requerIngresso: atualizado.requerIngresso,
         ingressoAdquirido: atualizado.ingressoAdquirido,
+        estadoIngressoAntesPagamento: atualizado.estadoIngressoAntesPagamento,
+        statusPagamento: atualizado.statusPagamento,
         tipoAgendamento: atualizado.tipoAgendamento,
         dataFixa: atualizado.dataFixa,
         horarioFixo: atualizado.horarioInicio,
@@ -540,60 +521,6 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
     ),
   );
 
-  Widget _destaqueRegra({
-    required String titulo,
-    required IconData icone,
-    required bool ativo,
-    required VoidCallback onTap,
-  }) => Expanded(
-    child: Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          height: 72,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: ativo
-                ? AppColors.tealPrimary.withValues(alpha: 0.14)
-                : AppColors.backgroundCreme,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: ativo ? AppColors.tealPrimary : AppColors.borderSubtle,
-              width: ativo ? 2 : 1,
-            ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icone,
-                color: ativo ? AppColors.tealPrimary : AppColors.textDark,
-                size: 20,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                titulo,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: AppColors.textDark,
-                  fontSize: 12.5,
-                  height: 1.1,
-                  fontWeight: ativo ? FontWeight.w700 : FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-
   Future<void> _salvarRegraRapida(ItemRoteiro item) async {
     StaAppState.instance.atualizarItemSalvo(item);
     try {
@@ -602,6 +529,8 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
         certeza: item.certeza,
         requerIngresso: item.requerIngresso,
         ingressoAdquirido: item.ingressoAdquirido,
+        estadoIngressoAntesPagamento: item.estadoIngressoAntesPagamento,
+        statusPagamento: item.statusPagamento,
         tipoAgendamento: item.tipoAgendamento,
         dataFixa: item.dataFixa,
         horarioFixo: item.horarioInicio,
@@ -616,293 +545,40 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
   Future<void> _abrirDetalheItem(ItemRoteiro item) async {
     HapticFeedback.selectionClick();
     var itemModal = item;
-    final etiquetaDia = StaAppState.instance.formatarEtiquetaDia(
-      widget.roteiro.id,
-      item.diaPrevisto,
-    );
-
     final solicitouEdicao = await showModalBottomSheet<bool>(
       context: context,
       backgroundColor: AppColors.cardSurface,
       isScrollControlled: true,
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            final precoFormatado = StaAppState.instance.formatarPrecoItem(
-              itemModal,
-            );
-            final origem = _origemDoItem(itemModal);
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                24,
-                16,
-                24,
-                24 + MediaQuery.of(context).viewInsets.bottom,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 18),
-                      decoration: BoxDecoration(
-                        color: AppColors.borderSubtle,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.tealPrimary.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              itemModal.categoria.icon,
-                              size: 15,
-                              color: AppColors.tealPrimary,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              itemModal.categoria.label,
-                              style: const TextStyle(
-                                color: AppColors.tealPrimary,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (origem != null) ...[
-                        const SizedBox(width: 8),
-                        Tooltip(
-                          message: 'Adicionado por ${origem.toLowerCase()}',
-                          child: Container(
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              color: AppColors.backgroundCreme,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Icon(
-                              _iconeOrigem(origem),
-                              size: 16,
-                              color: AppColors.tealPrimary,
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: itemModal.pagoAntecipadamente
-                              ? AppColors.tealPrimary
-                              : AppColors.sunYellow.withValues(alpha: 0.35),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          itemModal.pagoAntecipadamente
-                              ? 'Pago'
-                              : (itemModal.certeza ? 'Confirmado' : 'Desejado'),
-                          style: TextStyle(
-                            color: itemModal.pagoAntecipadamente
-                                ? Colors.white
-                                : AppColors.textDark,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        tooltip: 'Editar item',
-                        onPressed: () => Navigator.of(context).pop(true),
-                        icon: const Icon(
-                          Icons.edit_outlined,
-                          color: AppColors.tealPrimary,
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.star_rounded,
-                            color: AppColors.sunYellow,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            itemModal.avaliacao.toStringAsFixed(1),
-                            style: const TextStyle(
-                              color: AppColors.textDark,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    itemModal.nome,
-                    style: const TextStyle(
-                      color: AppColors.textDark,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    itemModal.subtitulo,
-                    style: TextStyle(
-                      color: AppColors.textDark.withValues(alpha: 0.74),
-                      fontSize: 14.5,
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  _InfoRow(
-                    icon: Icons.schedule_rounded,
-                    text:
-                        '$etiquetaDia · ${itemModal.horarioInicio} (${_formatarDuracao(itemModal.duracaoMinutos)})',
-                  ),
-                  const SizedBox(height: 8),
-                  _InfoRow(
-                    icon: Icons.place_outlined,
-                    text: _localizacaoVisivel(itemModal),
-                  ),
-                  const SizedBox(height: 8),
-                  _InfoRow(
-                    icon: Icons.payments_outlined,
-                    text:
-                        itemModal.moeda !=
-                            StaAppState.instance.moedaPreferida.codigo
-                        ? '$precoFormatado (original: ${itemModal.moeda} ${itemModal.precoEstimado.toStringAsFixed(itemModal.moeda == 'JPY' ? 0 : 2)})'
-                        : precoFormatado,
-                  ),
-                  if (itemModal.comentario.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: AppColors.backgroundCreme,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AppColors.borderSubtle),
-                      ),
-                      child: Text(
-                        itemModal.comentario,
-                        style: TextStyle(
-                          color: AppColors.textDark.withValues(alpha: 0.85),
-                          fontSize: 13.5,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      _destaqueRegra(
-                        titulo: 'Tenho certeza',
-                        icone: Icons.star_rounded,
-                        ativo: itemModal.certeza,
-                        onTap: () {
-                          final certeza = !itemModal.certeza;
-                          final atualizado = itemModal.copyWith(
-                            certeza: certeza,
-                            status: certeza ? 'Confirmado' : 'Desejado',
-                          );
-                          setModalState(() => itemModal = atualizado);
-                          unawaited(_salvarRegraRapida(atualizado));
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                      _destaqueRegra(
-                        titulo: 'Ingresso necessário',
-                        icone: Icons.confirmation_number_outlined,
-                        ativo: itemModal.requerIngresso,
-                        onTap: () {
-                          final requerIngresso = !itemModal.requerIngresso;
-                          final atualizado = itemModal.copyWith(
-                            requerIngresso: requerIngresso,
-                            ingressoAdquirido:
-                                requerIngresso && itemModal.ingressoAdquirido,
-                          );
-                          setModalState(() => itemModal = atualizado);
-                          unawaited(_salvarRegraRapida(atualizado));
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                      _destaqueRegra(
-                        titulo: 'Pago',
-                        icone: Icons.payments_outlined,
-                        ativo: itemModal.pagoAntecipadamente,
-                        onTap: () {
-                          final atualizado = itemModal.copyWith(
-                            pagoAntecipadamente: !itemModal.pagoAntecipadamente,
-                          );
-                          setModalState(() => itemModal = atualizado);
-                          StaAppState.instance.atualizarItemSalvo(atualizado);
-                        },
-                      ),
-                      const SizedBox(width: 10),
-                      _TapBounceButton(
-                        onTap: () {
-                          widget.roteiro.itens.removeWhere(
-                            (e) => e.id == itemModal.id,
-                          );
-                          StaAppState.instance.persistirAgora();
-                          Navigator.of(context).pop();
-                          setState(() {});
-                        },
-                        child: Container(
-                          width: 50,
-                          height: 50,
-                          decoration: BoxDecoration(
-                            color: AppColors.coralAction.withValues(alpha: 0.2),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: const Icon(
-                            Icons.delete_outline_rounded,
-                            color: AppColors.textDark,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+      builder: (sheetContext) => ItemDetalheSheet(
+        item: itemModal,
+        etiquetaDia: StaAppState.instance.formatarEtiquetaDia(
+          widget.roteiro.id,
+          itemModal.diaPrevisto,
+        ),
+        podeExcluir: true,
+        onAtualizar: (atualizado) {
+          itemModal = atualizado;
+          unawaited(_salvarRegraRapida(atualizado));
+        },
+        onEditar: () => Navigator.of(sheetContext).pop(true),
+        onExcluir: () {
+          StaAppState.instance.removerItemDoRoteiro(
+            widget.roteiro.id,
+            itemModal.id,
+          );
+          Navigator.of(sheetContext).pop();
+          if (mounted) setState(() {});
+        },
+      ),
     );
     if (solicitouEdicao == true && mounted) {
       final atualizado = await _mostrarEditor(itemModal);
-      if (atualizado != null && mounted) {
+      if (atualizado != null && mounted)
         _mostrarAvisoRodape('Item atualizado.');
-      }
     }
   }
 
@@ -978,7 +654,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                               ],
                             ),
                             Text(
-                              '${widget.roteiro.dias} dias · ${itens.length} ${itens.length == 1 ? 'item' : 'itens'} · Total ${moeda.formatarValor(_totalNaMoedaPreferida)}',
+                              '${widget.roteiro.dias} dias · ${itens.length} ${itens.length == 1 ? 'item' : 'itens'} · Total ${moeda.formatarValor(_resumoTotalNaMoedaPreferida.total)}${_resumoTotalNaMoedaPreferida.semCotacao > 0 ? ' · ${_resumoTotalNaMoedaPreferida.semCotacao} sem cotação' : ''}',
                               style: TextStyle(
                                 color: AppColors.textDark.withValues(
                                   alpha: 0.65,
@@ -1102,18 +778,21 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                         pulse: 0.08,
                         onTap: () {
                           HapticFeedback.selectionClick();
-                          setState(() => _apenasNaoPagos = !_apenasNaoPagos);
+                          setState(
+                            () => _apenasAguardandoPagamento =
+                                !_apenasAguardandoPagamento,
+                          );
                         },
                         child: Container(
                           height: 46,
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                           decoration: BoxDecoration(
-                            color: _apenasNaoPagos
+                            color: _apenasAguardandoPagamento
                                 ? AppColors.tealPrimary
                                 : AppColors.cardSurface,
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(
-                              color: _apenasNaoPagos
+                              color: _apenasAguardandoPagamento
                                   ? AppColors.tealPrimary
                                   : AppColors.borderSubtle,
                             ),
@@ -1122,7 +801,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                             child: Text(
                               'A pagar',
                               style: TextStyle(
-                                color: _apenasNaoPagos
+                                color: _apenasAguardandoPagamento
                                     ? Colors.white
                                     : AppColors.textDark,
                                 fontSize: 13,
@@ -1271,7 +950,8 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                 onTap: () {
                                   HapticFeedback.lightImpact();
                                   final copia = ItemRoteiro(
-                                    id: sug.id,
+                                    id: DateTime.now().microsecondsSinceEpoch
+                                        .toString(),
                                     roteiroId: widget.roteiro.id,
                                     categoria: sug.categoria,
                                     nome: sug.nome,
@@ -1291,9 +971,10 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                     precoEmReais: sug.precoEmReais,
                                     pagoAntecipadamente:
                                         sug.pagoAntecipadamente,
+                                    statusPagamento: sug.statusPagamento,
                                     codigoReserva: sug.codigoReserva,
                                     status: sug.certeza
-                                        ? 'Confirmado'
+                                        ? 'Imprescindível'
                                         : 'Desejado',
                                     prioridade: sug.prioridade,
                                     avaliacao: sug.avaliacao,
@@ -1303,6 +984,8 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                     certeza: sug.certeza,
                                     requerIngresso: sug.requerIngresso,
                                     ingressoAdquirido: sug.ingressoAdquirido,
+                                    estadoIngressoAntesPagamento:
+                                        sug.estadoIngressoAntesPagamento,
                                     tipoAgendamento: sug.tipoAgendamento,
                                     dataFixa: sug.dataFixa,
                                     validoDe: sug.validoDe,
@@ -1311,6 +994,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                   state.incluirItemNoRoteiro(
                                     widget.roteiro.id,
                                     copia,
+                                    idSugestaoOriginal: sug.id,
                                   );
                                 },
                                 child: Container(
@@ -1482,7 +1166,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  'A pagar no filtro',
+                                  'A pagar no filtro${_resumoAPagarNaMoedaPreferida.semCotacao > 0 ? ' · ${_resumoAPagarNaMoedaPreferida.semCotacao} sem cotação' : ''}',
                                   style: TextStyle(
                                     color: AppColors.textDark.withValues(
                                       alpha: 0.6,
@@ -1493,7 +1177,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                 ),
                                 Text(
                                   moeda.formatarValor(
-                                    _totalAPagarNaMoedaPreferida,
+                                    _resumoAPagarNaMoedaPreferida.total,
                                   ),
                                   style: const TextStyle(
                                     color: AppColors.textDark,
@@ -1547,6 +1231,30 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
   }
 }
 
+class _EtiquetaStatusRoteiro extends StatelessWidget {
+  final String texto;
+  final Color cor;
+  final Color? fillColor;
+  const _EtiquetaStatusRoteiro({
+    required this.texto,
+    required this.cor,
+    this.fillColor,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+    decoration: BoxDecoration(
+      color: fillColor ?? cor.withValues(alpha: .14),
+      borderRadius: BorderRadius.circular(999),
+    ),
+    child: Text(
+      texto,
+      style: TextStyle(color: cor, fontSize: 10, fontWeight: FontWeight.w600),
+    ),
+  );
+}
+
 class _ItemRoteiroCard extends StatelessWidget {
   final ItemRoteiro item;
   final String etiquetaDia;
@@ -1578,7 +1286,10 @@ class _ItemRoteiroCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -1598,45 +1309,48 @@ class _ItemRoteiroCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Icon(
-                  item.categoria.icon,
-                  size: 16,
-                  color: AppColors.tealPrimary,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  item.categoria.label,
-                  style: TextStyle(
-                    color: AppColors.textDark.withValues(alpha: 0.72),
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: item.pagoAntecipadamente
-                        ? AppColors.tealPrimary.withValues(alpha: 0.14)
-                        : AppColors.sunYellow.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    item.pagoAntecipadamente
-                        ? 'Pago'
-                        : (item.certeza ? 'Confirmado' : 'Desejado'),
-                    style: TextStyle(
-                      color: item.pagoAntecipadamente
-                          ? AppColors.tealPrimary
-                          : AppColors.textDark,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      item.categoria.icon,
+                      size: 16,
+                      color: AppColors.tealPrimary,
                     ),
-                  ),
+                    const SizedBox(width: 4),
+                    Text(
+                      item.categoria.label,
+                      style: TextStyle(
+                        color: AppColors.textDark.withValues(alpha: 0.72),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                _EtiquetaStatusRoteiro(
+                  texto: item.certeza ? 'Imprescindível' : 'Desejado',
+                  cor: item.certeza
+                      ? AppColors.tealPrimary
+                      : AppColors.textDark,
+                ),
+                _EtiquetaStatusRoteiro(
+                  texto: switch (item.statusPagamento) {
+                    StatusPagamentoItem.gratuito => 'Grátis',
+                    StatusPagamentoItem.aguardandoPagamento =>
+                      'Aguardando pagamento',
+                    StatusPagamentoItem.pago => 'Pago',
+                  },
+                  cor:
+                      item.statusPagamento ==
+                          StatusPagamentoItem.aguardandoPagamento
+                      ? AppColors.textDark
+                      : const Color(0xFF2E7D32),
+                  fillColor:
+                      item.statusPagamento ==
+                          StatusPagamentoItem.aguardandoPagamento
+                      ? AppColors.sunYellow.withValues(alpha: .35)
+                      : null,
                 ),
               ],
             ),
@@ -1759,33 +1473,6 @@ class _CategoryPill extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _InfoRow extends StatelessWidget {
-  final IconData icon;
-  final String text;
-
-  const _InfoRow({required this.icon, required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: AppColors.tealPrimary),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(
-              color: AppColors.textDark,
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

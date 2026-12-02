@@ -2,12 +2,20 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/captura_ia_service.dart';
+import 'package:frontend/services/taxa_cambio_service.dart';
 import 'package:frontend/state/app_state.dart';
 
 /// Estado atual de um lote enviado para análise.
-enum StatusLoteCapturas { aguardando, processando, concluido, falha }
+enum StatusLoteCapturas {
+  aguardando,
+  aguardandoRede,
+  processando,
+  concluido,
+  falha,
+}
 
 /// Informações disponíveis para a interface acompanhar um lote.
 @immutable
@@ -40,6 +48,7 @@ class LoteCapturasEmFila {
 
   bool get estaAtivo =>
       status == StatusLoteCapturas.aguardando ||
+      status == StatusLoteCapturas.aguardandoRede ||
       status == StatusLoteCapturas.processando;
 
   bool get estaConcluido =>
@@ -57,6 +66,11 @@ class LoteCapturasEmFila {
     switch (status) {
       case StatusLoteCapturas.aguardando:
         return 'Aguardando envio';
+      case StatusLoteCapturas.aguardandoRede:
+        return StaAppState.instance.politicaRedeEnvio ==
+                PoliticaRedeEnvio.apenasWifi
+            ? 'Aguardando Wi-Fi'
+            : 'Aguardando conexão';
       case StatusLoteCapturas.processando:
         final atual = progresso;
         if (atual == null) return 'Enviando para análise';
@@ -101,7 +115,10 @@ class LoteCapturasEmFila {
 /// Gerencia envios e análises sem depender da tela que os iniciou.
 /// Os resultados são salvos na biblioteca global assim que cada imagem termina.
 class FilaAnaliseCapturasService extends ChangeNotifier {
-  FilaAnaliseCapturasService._();
+  FilaAnaliseCapturasService._() {
+    StaAppState.instance.addListener(_reavaliarEnvios);
+    unawaited(_inicializarMonitoramentoRede());
+  }
 
   static final FilaAnaliseCapturasService instance =
       FilaAnaliseCapturasService._();
@@ -111,6 +128,10 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
   final Map<String, List<ImagemParaAnaliseCaptura>> _imagensPorLote = {};
   final Map<String, int> _diasPorLote = {};
   final Map<String, Map<int, ResultadoAnaliseCaptura>> _resultadosPorLote = {};
+  final Connectivity _connectivity = Connectivity();
+  List<ConnectivityResult> _tiposConexao = const [];
+  StreamSubscription<List<ConnectivityResult>>? _subscriptionConectividade;
+  bool _redeInicializada = false;
   bool _processadorAtivo = false;
 
   List<LoteCapturasEmFila> get lotes => List.unmodifiable(_lotes);
@@ -135,6 +156,76 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
       .fold<int>(0, (total, lote) => total + lote.itensRequerendoRevisao);
 
   bool get possuiLotesAtivos => lotesAtivos.isNotEmpty;
+
+  Future<void> _inicializarMonitoramentoRede() async {
+    _subscriptionConectividade = _connectivity.onConnectivityChanged.listen(
+      _atualizarConectividade,
+      onError: (Object erro) {
+        debugPrint('Não foi possível monitorar a rede: $erro');
+        _tiposConexao = const [];
+        _redeInicializada = true;
+        _reavaliarEnvios();
+      },
+    );
+
+    try {
+      final estados = await _connectivity.checkConnectivity();
+      _atualizarConectividade(estados);
+    } catch (erro) {
+      debugPrint('Não foi possível consultar a rede: $erro');
+      _tiposConexao = const [];
+      _redeInicializada = true;
+      _reavaliarEnvios();
+    }
+  }
+
+  void _atualizarConectividade(List<ConnectivityResult> estados) {
+    _tiposConexao = estados;
+    _redeInicializada = true;
+    _reavaliarEnvios();
+  }
+
+  bool get _redePermiteEnvio {
+    if (!_redeInicializada ||
+        !_tiposConexao.any((tipo) => tipo != ConnectivityResult.none)) {
+      return false;
+    }
+    return StaAppState.instance.politicaRedeEnvio !=
+            PoliticaRedeEnvio.apenasWifi ||
+        _tiposConexao.contains(ConnectivityResult.wifi);
+  }
+
+  void _reavaliarEnvios() {
+    final permitida = _redePermiteEnvio;
+    var alterou = false;
+    for (final id in _filaIds) {
+      final lote = lotePorId(id);
+      if (lote == null ||
+          lote.estaConcluido ||
+          lote.status == StatusLoteCapturas.processando) {
+        continue;
+      }
+      final novoStatus = permitida
+          ? StatusLoteCapturas.aguardando
+          : StatusLoteCapturas.aguardandoRede;
+      if (lote.status != novoStatus) {
+        final indice = _lotes.indexWhere((item) => item.id == id);
+        if (indice >= 0) {
+          _lotes[indice] = lote.copyWith(status: novoStatus);
+          alterou = true;
+        }
+      }
+    }
+    if (alterou) notifyListeners();
+    if (permitida) unawaited(_processarFila());
+  }
+
+  @override
+  void dispose() {
+    StaAppState.instance.removeListener(_reavaliarEnvios);
+    unawaited(_subscriptionConectividade?.cancel());
+    super.dispose();
+  }
 
   LoteCapturasEmFila? lotePorId(String id) {
     for (final lote in _lotes) {
@@ -207,11 +298,15 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
   }
 
   Future<void> _processarFila() async {
-    if (_processadorAtivo) return;
+    if (_processadorAtivo || !_redeInicializada) return;
     _processadorAtivo = true;
 
     try {
       while (_filaIds.isNotEmpty) {
+        if (!_redePermiteEnvio) {
+          _reavaliarEnvios();
+          break;
+        }
         final id = _filaIds.removeFirst();
         final lote = lotePorId(id);
         if (lote == null) continue;
@@ -292,7 +387,9 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
       }
     } finally {
       _processadorAtivo = false;
-      if (_filaIds.isNotEmpty) unawaited(_processarFila());
+      if (_filaIds.isNotEmpty && _redePermiteEnvio) {
+        unawaited(_processarFila());
+      }
     }
   }
 
@@ -311,7 +408,6 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
     final idItem = resultado.itemSalvoId?.trim().isNotEmpty == true
         ? resultado.itemSalvoId!.trim()
         : 'ia-$loteId-$indice';
-    final moeda = StaAppState.instance.moedaPreferida;
     final itemGlobal = ItemRoteiro(
       id: idItem,
       // Os itens pertencem à biblioteca pessoal até o usuário os colocar em
@@ -332,7 +428,13 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
       duracaoMinutos: 60,
       precoEstimado: resultado.precoEstimado,
       moeda: resultado.moeda,
-      precoEmReais: moeda.converterParaReais(resultado.precoEstimado),
+      precoEmReais:
+          TaxaCambioService.instance.converter(
+            resultado.precoEstimado,
+            resultado.moeda,
+            'BRL',
+          ) ??
+          0,
       pagoAntecipadamente: false,
       codigoReserva: resultado.veioDaApi
           ? 'IA-${resultado.modeloEfetivo ?? 'API'}'

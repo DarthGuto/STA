@@ -211,6 +211,9 @@ namespace STA.Infrastructure.Migrations
                         .HasMaxLength(400)
                         .HasColumnType("character varying(400)");
 
+                    b.Property<int?>("EstadoIngressoAntesPagamento")
+                        .HasColumnType("integer");
+
                     b.Property<string>("FonteExtracao")
                         .HasMaxLength(80)
                         .HasColumnType("character varying(80)");
@@ -276,6 +279,9 @@ namespace STA.Infrastructure.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<int>("Requisitos")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("StatusPagamento")
                         .HasColumnType("integer");
 
                     b.Property<DateTimeOffset?>("RevisadoEm")

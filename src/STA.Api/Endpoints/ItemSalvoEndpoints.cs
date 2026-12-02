@@ -44,10 +44,25 @@ public static class ItemSalvoEndpoints
             if (erro is not null)
                 return Results.BadRequest(new { mensagem = erro });
 
+            var statusPagamentoPedido = MapearStatusPagamento(
+                request.StatusPagamento,
+                request.ValorEstimado);
+            var requerIngressoEfetivo = request.RequerIngresso ||
+                request.IngressoAdquirido ||
+                statusPagamentoPedido == StatusPagamentoItem.Pago;
+            var ingressoAdquiridoEfetivo = request.IngressoAdquirido ||
+                statusPagamentoPedido == StatusPagamentoItem.Pago;
+            if (!TentarMapearEstadoIngressoAntesPagamento(
+                    request.EstadoIngressoAntesPagamento,
+                    out var estadoIngressoAntesPagamento))
+            {
+                return Results.BadRequest(new { mensagem = "Estado anterior do ingresso inválido." });
+            }
+
             if (!TentarMapearRegras(
                     request.Certeza,
-                    request.RequerIngresso,
-                    request.IngressoAdquirido,
+                    requerIngressoEfetivo,
+                    ingressoAdquiridoEfetivo,
                     request.TipoAgendamento,
                     request.DataFixa,
                     request.HorarioFixo,
@@ -79,7 +94,12 @@ public static class ItemSalvoEndpoints
                 HorarioPreferido = TentarLerHorario(request.HorarioPreferido),
                 Compromisso = compromisso,
                 Requisitos = requisitos,
-                IngressoAdquirido = request.IngressoAdquirido,
+                IngressoAdquirido = ingressoAdquiridoEfetivo,
+                StatusPagamento = NormalizarStatusPagamento(
+                    statusPagamentoPedido,
+                    requerIngressoEfetivo,
+                    ingressoAdquiridoEfetivo),
+                EstadoIngressoAntesPagamento = estadoIngressoAntesPagamento,
                 TipoAgendamento = tipoAgendamento,
                 DataAgendada = tipoAgendamento == TipoAgendamentoItem.DataFixa
                     ? request.DataFixa
@@ -123,10 +143,29 @@ public static class ItemSalvoEndpoints
             if (!TentarObterUsuarioId(usuario, out var usuarioId))
                 return Results.Unauthorized();
 
+            var statusPagamentoPedido = string.IsNullOrWhiteSpace(request.StatusPagamento)
+                ? StatusPagamentoItem.Gratuito
+                : Enum.TryParse<StatusPagamentoItem>(request.StatusPagamento, true, out var parseado)
+                    ? parseado
+                    : (StatusPagamentoItem?)null;
+            if (statusPagamentoPedido is null)
+                return Results.BadRequest(new { mensagem = "Estado de pagamento inválido." });
+            var requerIngressoEfetivo = request.RequerIngresso ||
+                request.IngressoAdquirido ||
+                statusPagamentoPedido == StatusPagamentoItem.Pago;
+            var ingressoAdquiridoEfetivo = request.IngressoAdquirido ||
+                statusPagamentoPedido == StatusPagamentoItem.Pago;
+            if (!TentarMapearEstadoIngressoAntesPagamento(
+                    request.EstadoIngressoAntesPagamento,
+                    out var estadoIngressoAntesPagamento))
+            {
+                return Results.BadRequest(new { mensagem = "Estado anterior do ingresso inválido." });
+            }
+
             if (!TentarMapearRegras(
                     request.Certeza,
-                    request.RequerIngresso,
-                    request.IngressoAdquirido,
+                    requerIngressoEfetivo,
+                    ingressoAdquiridoEfetivo,
                     request.TipoAgendamento,
                     request.DataFixa,
                     request.HorarioFixo,
@@ -150,7 +189,13 @@ public static class ItemSalvoEndpoints
 
             item.Compromisso = compromisso;
             item.Requisitos = requisitos;
-            item.IngressoAdquirido = request.IngressoAdquirido;
+            item.IngressoAdquirido = ingressoAdquiridoEfetivo;
+            item.StatusPagamento = statusPagamentoPedido.Value;
+            item.StatusPagamento = NormalizarStatusPagamento(
+                item.StatusPagamento,
+                requerIngressoEfetivo,
+                ingressoAdquiridoEfetivo);
+            item.EstadoIngressoAntesPagamento = estadoIngressoAntesPagamento;
             item.TipoAgendamento = tipoAgendamento;
             item.DataAgendada = tipoAgendamento == TipoAgendamentoItem.DataFixa
                 ? request.DataFixa
@@ -218,6 +263,8 @@ public static class ItemSalvoEndpoints
         certeza = item.Compromisso != CompromissoVisita.Livre,
         requerIngresso = item.Requisitos.HasFlag(RequisitosVisita.Ingresso),
         ingressoAdquirido = item.IngressoAdquirido,
+        statusPagamento = item.StatusPagamento.ToString(),
+        estadoIngressoAntesPagamento = item.EstadoIngressoAntesPagamento?.ToString(),
         tipoAgendamento = item.TipoAgendamento.ToString(),
         dataFixa = item.DataAgendada?.ToString("yyyy-MM-dd"),
         horarioFixo = item.HorarioAgendado?.ToString("HH:mm"),
@@ -234,6 +281,42 @@ public static class ItemSalvoEndpoints
         criadoEm = item.CriadoEm,
         atualizadoEm = item.AtualizadoEm
     };
+
+    private static StatusPagamentoItem MapearStatusPagamento(
+        string? status,
+        decimal? valor)
+    {
+        if (Enum.TryParse<StatusPagamentoItem>(status, true, out var parseado))
+            return parseado;
+        return valor > 0
+            ? StatusPagamentoItem.AguardandoPagamento
+            : StatusPagamentoItem.Gratuito;
+    }
+
+    private static StatusPagamentoItem NormalizarStatusPagamento(
+        StatusPagamentoItem statusPagamento,
+        bool requerIngresso,
+        bool ingressoAdquirido)
+    {
+        if (!requerIngresso)
+            return StatusPagamentoItem.Gratuito;
+        return ingressoAdquirido && statusPagamento == StatusPagamentoItem.AguardandoPagamento
+            ? StatusPagamentoItem.Pago
+            : statusPagamento;
+    }
+
+    private static bool TentarMapearEstadoIngressoAntesPagamento(
+        string? estadoTexto,
+        out EstadoIngressoItem? estado)
+    {
+        estado = null;
+        if (string.IsNullOrWhiteSpace(estadoTexto))
+            return true;
+        if (!Enum.TryParse<EstadoIngressoItem>(estadoTexto, true, out var parseado))
+            return false;
+        estado = parseado;
+        return true;
+    }
 
     private static bool TentarMapearRegras(
         bool certeza,
@@ -378,7 +461,9 @@ public sealed record CriarItemSalvoRequest(
     double? Longitude,
     string? UrlMapa,
     bool RequerRevisao,
-    string? MotivoRevisao);
+    string? MotivoRevisao,
+    string? StatusPagamento = null,
+    string? EstadoIngressoAntesPagamento = null);
 
 public sealed record AtualizarRegrasItemSalvoRequest(
     bool Certeza,
@@ -389,7 +474,9 @@ public sealed record AtualizarRegrasItemSalvoRequest(
     string? HorarioFixo,
     DateOnly? ValidoDe,
     DateOnly? ValidoAte,
-    string? FusoHorarioId);
+    string? FusoHorarioId,
+    string? StatusPagamento = null,
+    string? EstadoIngressoAntesPagamento = null);
 
 public sealed record AtualizarConteudoItemSalvoRequest(
     string Nome, string Categoria, string? Endereco, string? BairroOuRegiao,

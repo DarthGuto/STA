@@ -1,3 +1,5 @@
-String? lerLocalStorage(String chave) => null;
+Future<String?> lerLocalStorage(String chave) async => null;
 
-void gravarLocalStorage(String chave, String valor) {}
+Future<void> gravarLocalStorage(String chave, String valor) async {}
+
+Future<void> removerLocalStorage(String chave) async {}

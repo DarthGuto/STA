@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -8,6 +9,7 @@ import 'package:frontend/main.dart';
 import 'package:frontend/services/captura_ia_service.dart';
 import 'package:frontend/services/fila_analise_capturas_service.dart';
 import 'package:frontend/services/item_salvo_sync_service.dart';
+import 'package:frontend/services/taxa_cambio_service.dart';
 import 'package:frontend/state/app_state.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -37,9 +39,6 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
   String? _loteGaleriaIndividualId;
   Uint8List? _imagemGaleriaIndividual;
   bool _aguardandoResultadoGaleria = false;
-  String? _caminhoImagemOriginalCapturada;
-  PerfilResolucaoCamera? _perfilOriginalCapturado;
-  MoedaPreferida? _moedaOriginalCapturada;
   late String _roteiroDestinoId;
 
   final _nomeCtrl = TextEditingController();
@@ -189,6 +188,13 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
       return;
     }
 
+    if (!lote.estaConcluido) {
+      if (_statusProcessamento != lote.textoStatus) {
+        setState(() => _statusProcessamento = lote.textoStatus);
+      }
+      return;
+    }
+
     if (lote.estaConcluido) {
       setState(() {
         _aguardandoResultadoGaleria = false;
@@ -204,9 +210,6 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     _nomeArquivoOriginalCapturado = null;
     _mimeTypeOriginalCapturado = null;
     _origemOriginalCapturada = null;
-    _caminhoImagemOriginalCapturada = null;
-    _perfilOriginalCapturado = null;
-    _moedaOriginalCapturada = null;
   }
 
   void _alternarModo(bool paraCamera) {
@@ -561,61 +564,6 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     }
   }
 
-  ItemRoteiro _montarItemCapturado({
-    required ResultadoAnaliseCaptura analise,
-    required String nomeArquivo,
-    required String origemLabel,
-    required String caminhoImagem,
-    required PerfilResolucaoCamera perfil,
-    required MoedaPreferida moedaPreferida,
-    String? idAlternativo,
-  }) {
-    final precoEmReais = moedaPreferida.converterParaReais(
-      analise.precoEstimado,
-    );
-
-    return ItemRoteiro(
-      id: analise.itemSalvoId?.trim().isNotEmpty == true
-          ? analise.itemSalvoId!.trim()
-          : (idAlternativo ?? 'cap-${DateTime.now().millisecondsSinceEpoch}'),
-      roteiroId: _roteiroDestinoId,
-      categoria: analise.categoria,
-      nome: analise.nome,
-      subtitulo: analise.subtitulo,
-      localNome: analise.localNome.isNotEmpty ? analise.localNome : nomeArquivo,
-      bairroOuRegiao: analise.bairroOuRegiao.isNotEmpty
-          ? analise.bairroOuRegiao
-          : 'A identificar',
-      endereco: analise.endereco,
-      latitude: 0,
-      longitude: 0,
-      diaPrevisto: 1,
-      horarioInicio: '12:30',
-      duracaoMinutos: 60,
-      precoEstimado: analise.precoEstimado,
-      moeda: analise.moeda,
-      precoEmReais: precoEmReais,
-      pagoAntecipadamente: false,
-      codigoReserva: analise.veioDaApi
-          ? 'IA-${analise.modeloEfetivo ?? "API"}'
-          : 'IA-LOCAL-$origemLabel',
-      status: 'Desejado',
-      prioridade: 1,
-      avaliacao: 4.8,
-      linkExterno: caminhoImagem,
-      tags: [
-        'Digitalizado',
-        origemLabel,
-        perfil.label,
-        analise.categoria.label,
-        if (analise.veioDaApi) 'IA',
-      ],
-      comentario: analise.comentario.isNotEmpty
-          ? analise.comentario
-          : '${analise.resumoPerfilAplicado} · $nomeArquivo',
-    );
-  }
-
   Future<void> _reanalisarImagemOriginal() async {
     if (_processandoCaptura) return;
 
@@ -626,17 +574,12 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     }
 
     final itemAntesDaReanalise = _itemCapturado;
-    final perfil =
-        _perfilOriginalCapturado ?? StaAppState.instance.perfilResolucaoCamera;
-    final moedaPreferida =
-        _moedaOriginalCapturada ?? StaAppState.instance.moedaPreferida;
     final origemLabel = _origemOriginalCapturada ?? 'GALERIA';
-    final caminhoImagem = _caminhoImagemOriginalCapturada ?? '';
 
     HapticFeedback.mediumImpact();
     setState(() {
       _processandoCaptura = true;
-      _statusProcessamento = 'Analisando a imagem novamente com IA...';
+      _statusProcessamento = 'Adicionando a imagem novamente à fila...';
       _itemCapturado = null;
       _itensLoteCapturados = [];
       _itensLoteSelecionados = {};
@@ -644,30 +587,28 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     });
 
     try {
-      final analise = await CapturaIaService.instance.analisarImagem(
-        bytesImagem: bytesImagem,
-        nomeArquivo: nomeArquivo,
+      final loteId = FilaAnaliseCapturasService.instance.enfileirar(
+        imagens: [
+          ImagemParaAnaliseCaptura.deBytes(
+            bytesImagem: bytesImagem,
+            nomeArquivo: nomeArquivo,
+            mimeType: _mimeTypeOriginalCapturado,
+          ),
+        ],
         roteiroId: _roteiroDestinoId,
         diaPrevisto: 1,
-        mimeType: _mimeTypeOriginalCapturado,
+        origem: origemLabel,
       );
-
       if (!mounted) return;
-
-      final item = _montarItemCapturado(
-        analise: analise,
-        nomeArquivo: nomeArquivo,
-        origemLabel: origemLabel,
-        caminhoImagem: caminhoImagem,
-        perfil: perfil,
-        moedaPreferida: moedaPreferida,
-      );
-
       setState(() {
         _processandoCaptura = false;
-        _itemCapturado = item;
-        _avisoUltimaAnalise = analise.aviso;
+        _itemCapturado = itemAntesDaReanalise;
+        _loteGaleriaIndividualId = loteId;
+        _imagemGaleriaIndividual = Uint8List.fromList(bytesImagem);
+        _aguardandoResultadoGaleria = true;
+        _statusProcessamento = 'Imagem adicionada à fila de reanálise.';
       });
+      _aoAtualizarFilaCapturas();
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -1018,8 +959,9 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
       moeda: item.moeda,
       precoEmReais: item.precoEmReais,
       pagoAntecipadamente: item.pagoAntecipadamente,
+      statusPagamento: item.statusPagamento,
       codigoReserva: item.codigoReserva,
-      status: item.certeza ? 'Confirmado' : 'Desejado',
+      status: item.certeza ? 'Imprescindível' : 'Desejado',
       prioridade: item.prioridade,
       avaliacao: item.avaliacao,
       linkExterno: item.linkExterno,
@@ -1028,6 +970,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
       certeza: item.certeza,
       requerIngresso: item.requerIngresso,
       ingressoAdquirido: item.ingressoAdquirido,
+      estadoIngressoAntesPagamento: item.estadoIngressoAntesPagamento,
       tipoAgendamento: item.tipoAgendamento,
       dataFixa: item.dataFixa,
       validoDe: item.validoDe,
@@ -1049,6 +992,8 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
         certeza: atualizado.certeza,
         requerIngresso: atualizado.requerIngresso,
         ingressoAdquirido: atualizado.ingressoAdquirido,
+        estadoIngressoAntesPagamento: atualizado.estadoIngressoAntesPagamento,
+        statusPagamento: atualizado.statusPagamento,
         tipoAgendamento: atualizado.tipoAgendamento,
         dataFixa: atualizado.dataFixa,
         horarioFixo: atualizado.horarioInicio,
@@ -1138,7 +1083,9 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     final valorDigitado =
         double.tryParse(_valorCtrl.text.trim().replaceAll(',', '.')) ?? 0.0;
     final valorLimpo = valorDigitado < 0 ? 0.0 : valorDigitado;
-    final valorEmReais = moeda.converterParaReais(valorLimpo);
+    final valorEmReais =
+        TaxaCambioService.instance.converter(valorLimpo, moeda.codigo, 'BRL') ??
+        0;
 
     final horarioFinal = _diaInteiroManual ? 'Dia inteiro' : _horaCtrl.text;
     final duracaoFinal = _diaInteiroManual ? 480 : _duracaoManualMinutos;
@@ -1169,7 +1116,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
       precoEmReais: valorEmReais,
       pagoAntecipadamente: false,
       codigoReserva: 'MANUAL',
-      status: _certezaManual ? 'Confirmado' : 'Desejado',
+      status: _certezaManual ? 'Imprescindível' : 'Desejado',
       certeza: _certezaManual,
       requerIngresso: _requerIngressoManual,
       prioridade: 1,
@@ -1345,8 +1292,8 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                               strokeWidth: 3,
                                             ),
                                             const SizedBox(height: 14),
-                                            const Text(
-                                              'Analisando sua imagem...',
+                                            Text(
+                                              _statusProcessamento,
                                               style: TextStyle(
                                                 color: Colors.white,
                                                 fontSize: 16,
@@ -1944,7 +1891,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                     const SizedBox(height: 16),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Tenho certeza de que quero visitar'),
+                      title: const Text('Vibe / Prioridade'),
                       value: _certezaManual,
                       onChanged: (v) => setState(() => _certezaManual = v),
                     ),

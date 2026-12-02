@@ -134,6 +134,11 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
               (total, lote) =>
                   total + lote.imagensPendentes + lote.imagensEmProcessamento,
             );
+            final imagensAguardandoRede = lotesAtivos
+                .where(
+                  (lote) => lote.status == StatusLoteCapturas.aguardandoRede,
+                )
+                .fold<int>(0, (total, lote) => total + lote.totalImagens);
             final itensRequerendoRevisao =
                 filaCapturas.quantidadeItensRequerendoRevisao;
             final qtdRoteiros = StaAppState.instance.roteiros.length;
@@ -888,7 +893,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                             if (lotesAtivos.isNotEmpty) ...[
                               const SizedBox(height: 8),
                               Text(
-                                '$imagensTratadasAtivas de $totalImagensAtivas imagens tratadas · $imagensAguardandoAtivas aguardando ou em tratamento.',
+                                '$imagensTratadasAtivas de $totalImagensAtivas imagens tratadas · $imagensAguardandoAtivas aguardando ou em tratamento${imagensAguardandoRede > 0 ? ' · $imagensAguardandoRede aguardando ${politicaRede == PoliticaRedeEnvio.apenasWifi ? 'Wi-Fi' : 'conexão'}' : ''}.',
                                 style: TextStyle(
                                   color: AppColors.textDark.withValues(
                                     alpha: 0.72,

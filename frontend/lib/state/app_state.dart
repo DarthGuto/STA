@@ -6,6 +6,7 @@ import 'package:frontend/main.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/estado_app_sync_service.dart';
 import 'package:frontend/services/item_salvo_sync_service.dart';
+import 'package:frontend/services/taxa_cambio_service.dart';
 import 'package:frontend/state/web_storage_helper.dart';
 
 enum ModoInclusaoPadrao {
@@ -71,42 +72,19 @@ enum PoliticaRedeEnvio {
 }
 
 enum MoedaPreferida {
-  brl(
-    codigo: 'BRL',
-    simbolo: 'R\$',
-    nome: 'Real brasileiro (R\$)',
-    taxaParaBrl: 1.0,
-  ),
-  jpy(
-    codigo: 'JPY',
-    simbolo: '¥',
-    nome: 'Iene japonês (¥)',
-    taxaParaBrl: 0.0375,
-  ),
-  usd(
-    codigo: 'USD',
-    simbolo: 'US\$',
-    nome: 'Dólar americano (US\$)',
-    taxaParaBrl: 5.75,
-  ),
-  eur(codigo: 'EUR', simbolo: '€', nome: 'Euro (€)', taxaParaBrl: 6.15);
+  brl(codigo: 'BRL', simbolo: 'R\$', nome: 'Real brasileiro (R\$)'),
+  jpy(codigo: 'JPY', simbolo: '¥', nome: 'Iene japonês (¥)'),
+  usd(codigo: 'USD', simbolo: 'US\$', nome: 'Dólar americano (US\$)'),
+  eur(codigo: 'EUR', simbolo: '€', nome: 'Euro (€)');
 
   final String codigo;
   final String simbolo;
   final String nome;
-  final double taxaParaBrl;
-
   const MoedaPreferida({
     required this.codigo,
     required this.simbolo,
     required this.nome,
-    required this.taxaParaBrl,
   });
-
-  double converterParaReais(double valorNaMoeda) => valorNaMoeda * taxaParaBrl;
-
-  double converterDeReais(double valorEmReais) =>
-      taxaParaBrl == 0 ? 0 : valorEmReais / taxaParaBrl;
 
   String formatarValor(double valor) {
     if (this == MoedaPreferida.jpy) {
@@ -119,6 +97,7 @@ enum MoedaPreferida {
 class StaAppState extends ChangeNotifier {
   StaAppState._() {
     _resetarEstadoEmMemoria();
+    TaxaCambioService.instance.addListener(_notificarCotacoesAtualizadas);
     StaAuthService.instance.addListener(_sincronizarUsuarioAutenticado);
     _sincronizarUsuarioAutenticado();
   }
@@ -126,6 +105,9 @@ class StaAppState extends ChangeNotifier {
   static final StaAppState instance = StaAppState._();
 
   static const String _prefixoPersistenciaPorUsuario = 'sta_local_state_v2_';
+  static const String _chavePersistenciaLegada = 'sta_local_state_v1';
+  static const String _chaveMigracaoPersistenciaLegada =
+      'sta_local_state_v1_migrada_para';
 
   String? _usuarioIdAtual;
   late List<RoteiroModel> _roteiros;
@@ -136,11 +118,10 @@ class StaAppState extends ChangeNotifier {
   PerfilResolucaoCamera _perfilResolucaoCamera =
       PerfilResolucaoCamera.padrao12Mp;
   PoliticaRedeEnvio _politicaRedeEnvio = PoliticaRedeEnvio.apenasWifi;
-  MoedaPreferida _moedaPreferida = MoedaPreferida.brl;
+  MoedaPreferida _moedaPreferida = MoedaPreferida.usd;
   final List<ItemRoteiro> _sugestoesGlobais = [];
   final List<ItemRoteiro> _standByCapturas = [];
   final Map<String, Future<ItemRoteiro>> _criacaoRemotaEmAndamento = {};
-  String? _snapshotLocalCarregado;
   int _revisaoPersistencia = 0;
 
   List<RoteiroModel> get roteiros => _roteiros;
@@ -191,6 +172,7 @@ class StaAppState extends ChangeNotifier {
       'moeda': item.moeda,
       'precoEmReais': item.precoEmReais,
       'pagoAntecipadamente': item.pagoAntecipadamente,
+      'statusPagamento': item.statusPagamento.name,
       'codigoReserva': item.codigoReserva,
       'status': item.status,
       'prioridade': item.prioridade,
@@ -201,6 +183,7 @@ class StaAppState extends ChangeNotifier {
       'certeza': item.certeza,
       'requerIngresso': item.requerIngresso,
       'ingressoAdquirido': item.ingressoAdquirido,
+      'estadoIngressoAntesPagamento': item.estadoIngressoAntesPagamento?.name,
       'tipoAgendamento': item.tipoAgendamento.name,
       'dataFixa': item.dataFixa?.toIso8601String(),
       'validoDe': item.validoDe?.toIso8601String(),
@@ -242,6 +225,14 @@ class StaAppState extends ChangeNotifier {
       moeda: (json['moeda'] ?? 'BRL').toString(),
       precoEmReais: (json['precoEmReais'] as num?)?.toDouble() ?? 0.0,
       pagoAntecipadamente: json['pagoAntecipadamente'] == true,
+      statusPagamento: StatusPagamentoItem.values.firstWhere(
+        (status) => status.name == json['statusPagamento'],
+        orElse: () => json['pagoAntecipadamente'] == true
+            ? StatusPagamentoItem.pago
+            : ((json['precoEstimado'] as num?)?.toDouble() ?? 0) > 0
+            ? StatusPagamentoItem.aguardandoPagamento
+            : StatusPagamentoItem.gratuito,
+      ),
       codigoReserva: (json['codigoReserva'] ?? '').toString(),
       status: (json['status'] ?? 'Desejado').toString(),
       prioridade: (json['prioridade'] as num?)?.toInt() ?? 1,
@@ -252,6 +243,11 @@ class StaAppState extends ChangeNotifier {
       certeza: json['certeza'] == true,
       requerIngresso: json['requerIngresso'] == true,
       ingressoAdquirido: json['ingressoAdquirido'] == true,
+      estadoIngressoAntesPagamento: EstadoIngressoItem.values
+          .where(
+            (estado) => estado.name == json['estadoIngressoAntesPagamento'],
+          )
+          .firstOrNull,
       tipoAgendamento: tipoAgendamento,
       dataFixa: DateTime.tryParse(json['dataFixa']?.toString() ?? ''),
       validoDe: DateTime.tryParse(json['validoDe']?.toString() ?? ''),
@@ -378,8 +374,6 @@ class StaAppState extends ChangeNotifier {
     _resetarEstadoEmMemoria();
 
     if (novoUsuarioId != null) {
-      _carregarEstadoPersistido();
-      _ordenarFavoritoNoTopo();
       unawaited(_inicializarDadosDaConta(novoUsuarioId));
     }
 
@@ -390,6 +384,20 @@ class StaAppState extends ChangeNotifier {
     final revisaoAoIniciar = _revisaoPersistencia;
 
     try {
+      final local = await _carregarEstadoPersistido(
+        usuarioId,
+        aplicarSeRevisao: revisaoAoIniciar,
+      );
+      if (_usuarioIdAtual != usuarioId) return;
+
+      // Uma alteração feita enquanto o storage local carregava tem prioridade
+      // sobre o snapshot antigo para evitar sobrescrever a edição do usuário.
+      if (_revisaoPersistencia == revisaoAoIniciar &&
+          _ordenarFavoritoNoTopo()) {
+        _salvarEstadoPersistido();
+      }
+      _garantirCotacoes();
+
       final snapshotRemoto = await EstadoAppSyncService.instance
           .carregarSnapshot();
       if (_usuarioIdAtual != usuarioId) return;
@@ -400,12 +408,14 @@ class StaAppState extends ChangeNotifier {
           exportarSnapshotJson(),
         );
       } else if (snapshotRemoto == null) {
-        final local = _snapshotLocalCarregado;
         if (local != null) {
           await EstadoAppSyncService.instance.salvarSnapshot(local);
         }
       } else {
-        final local = _snapshotLocalCarregado;
+        final localProtegeEstadoRemotoVazio =
+            local != null &&
+            _snapshotTemDados(local) &&
+            !_snapshotTemDados(snapshotRemoto);
         final localMaisNovo =
             local != null &&
             _dataSnapshot(local)?.isAfter(
@@ -417,7 +427,10 @@ class StaAppState extends ChangeNotifier {
             _dataSnapshot(local) == null &&
             _snapshotLocalTemMaisRoteiros(local, snapshotRemoto);
 
-        if (local != null && (localMaisNovo || localLegadoComMaisRoteiros)) {
+        if (local != null &&
+            (localProtegeEstadoRemotoVazio ||
+                localMaisNovo ||
+                localLegadoComMaisRoteiros)) {
           // Snapshots anteriores não tinham timestamp. Se eles ainda guardam
           // roteiros ausentes no servidor, preserva-os e envia-os antes de
           // carregar a biblioteca remota, em vez de substituí-los pelo vazio.
@@ -428,7 +441,7 @@ class StaAppState extends ChangeNotifier {
             limparAntes: true,
           );
           if (aplicado) {
-            _ordenarFavoritoNoTopo();
+            if (_ordenarFavoritoNoTopo()) _salvarEstadoPersistido();
             _gravarSnapshotLocal(snapshotRemoto);
             notifyListeners();
           }
@@ -460,14 +473,18 @@ class StaAppState extends ChangeNotifier {
       try {
         final json = jsonDecode(snapshot);
         if (json is! Map<String, dynamic>) return (0, 0);
-        final roteiros = json['roteiros'];
-        if (roteiros is! List) return (0, 0);
+        final rawRoteiros = json['roteiros'];
+        final roteiros = rawRoteiros is List ? rawRoteiros : const [];
         var itens = 0;
         for (final roteiro in roteiros) {
           if (roteiro is Map<String, dynamic> && roteiro['itens'] is List) {
             itens += (roteiro['itens'] as List).length;
           }
         }
+        final sugestoes = json['sugestoesGlobais'];
+        final pendentes = json['standByCapturas'];
+        if (sugestoes is List) itens += sugestoes.length;
+        if (pendentes is List) itens += pendentes.length;
         return (roteiros.length, itens);
       } catch (_) {
         return (0, 0);
@@ -479,6 +496,21 @@ class StaAppState extends ChangeNotifier {
     return contagemLocal.$1 > contagemRemota.$1 ||
         (contagemLocal.$1 == contagemRemota.$1 &&
             contagemLocal.$2 > contagemRemota.$2);
+  }
+
+  bool _snapshotTemDados(String snapshot) {
+    try {
+      final json = jsonDecode(snapshot);
+      if (json is! Map<String, dynamic>) return false;
+      final roteiros = json['roteiros'];
+      final sugestoes = json['sugestoesGlobais'];
+      final pendentes = json['standByCapturas'];
+      if (roteiros is List && roteiros.isNotEmpty) return true;
+      if (sugestoes is List && sugestoes.isNotEmpty) return true;
+      return pendentes is List && pendentes.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _carregarBibliotecaDaApi(String usuarioId) async {
@@ -600,6 +632,7 @@ class StaAppState extends ChangeNotifier {
         moeda: remoto.moeda,
         precoEmReais: remoto.precoEmReais,
         pagoAntecipadamente: remoto.pagoAntecipadamente,
+        statusPagamento: remoto.statusPagamento,
         codigoReserva: remoto.codigoReserva,
         status: remoto.status,
         prioridade: local.prioridade,
@@ -610,6 +643,9 @@ class StaAppState extends ChangeNotifier {
         certeza: remoto.certeza,
         requerIngresso: remoto.requerIngresso,
         ingressoAdquirido: remoto.ingressoAdquirido,
+        estadoIngressoAntesPagamento:
+            remoto.estadoIngressoAntesPagamento ??
+            local.estadoIngressoAntesPagamento,
         tipoAgendamento: remoto.tipoAgendamento,
         dataFixa: remoto.dataFixa,
         validoDe: remoto.validoDe,
@@ -661,14 +697,13 @@ class StaAppState extends ChangeNotifier {
 
   void _resetarEstadoEmMemoria() {
     _roteiros = [];
-    _snapshotLocalCarregado = null;
     _revisaoPersistencia = 0;
     _datasInicioPorRoteiro.clear();
     _exibirDiaComData = false;
     _modoInclusaoPadrao = ModoInclusaoPadrao.camera;
     _perfilResolucaoCamera = PerfilResolucaoCamera.padrao12Mp;
     _politicaRedeEnvio = PoliticaRedeEnvio.apenasWifi;
-    _moedaPreferida = MoedaPreferida.brl;
+    _moedaPreferida = MoedaPreferida.usd;
     _sugestoesGlobais.clear();
     _standByCapturas.clear();
     AppColors.modoDaltonico = false;
@@ -680,14 +715,52 @@ class StaAppState extends ChangeNotifier {
     return '$_prefixoPersistenciaPorUsuario$usuarioId';
   }
 
-  void _carregarEstadoPersistido() {
-    final chave = _chavePersistenciaAtual;
-    if (chave == null) return;
+  Future<String?> _carregarEstadoPersistido(
+    String usuarioId, {
+    required int aplicarSeRevisao,
+  }) async {
+    final chave = '$_prefixoPersistenciaPorUsuario$usuarioId';
+    final raw = await lerPersistenciaLocal(chave);
+    if (_usuarioIdAtual != usuarioId) return null;
 
-    final raw = lerPersistenciaLocal(chave);
-    if (raw == null || raw.trim().isEmpty) return;
-    _snapshotLocalCarregado = raw;
-    _aplicarSnapshotEmMemoria(raw);
+    if (raw == null || raw.trim().isEmpty) {
+      final migracaoFeita = await lerPersistenciaLocal(
+        _chaveMigracaoPersistenciaLegada,
+      );
+      if (_usuarioIdAtual != usuarioId || migracaoFeita != null) return null;
+
+      final legado = await lerPersistenciaLocal(_chavePersistenciaLegada);
+      if (_usuarioIdAtual != usuarioId ||
+          legado == null ||
+          legado.trim().isEmpty) {
+        return null;
+      }
+
+      if (_revisaoPersistencia == aplicarSeRevisao &&
+          _aplicarSnapshotEmMemoria(legado)) {
+        try {
+          await gravarPersistenciaLocal(chave, legado);
+          await gravarPersistenciaLocal(
+            _chaveMigracaoPersistenciaLegada,
+            usuarioId,
+          );
+          await removerPersistenciaLocal(_chavePersistenciaLegada);
+        } catch (erro) {
+          debugPrint(
+            'Não foi possível concluir a migração do estado local: $erro',
+          );
+        }
+        return legado;
+      }
+      return null;
+    }
+
+    if (_revisaoPersistencia == aplicarSeRevisao &&
+        _aplicarSnapshotEmMemoria(raw)) {
+      return raw;
+    }
+    if (_revisaoPersistencia != aplicarSeRevisao) return raw;
+    return null;
   }
 
   bool _aplicarSnapshotEmMemoria(String raw, {bool limparAntes = false}) {
@@ -752,7 +825,7 @@ class StaAppState extends ChangeNotifier {
       final moedaStr = decoded['moedaPreferida']?.toString();
       _moedaPreferida = MoedaPreferida.values.firstWhere(
         (m) => m.name == moedaStr,
-        orElse: () => MoedaPreferida.brl,
+        orElse: () => MoedaPreferida.usd,
       );
 
       final rawSugestoes = decoded['sugestoesGlobais'];
@@ -800,14 +873,29 @@ class StaAppState extends ChangeNotifier {
       _gravarSnapshotLocal(snapshot, chave: chave);
       _revisaoPersistencia++;
       EstadoAppSyncService.instance.salvarSemBloquearInterface(snapshot);
+      _garantirCotacoes();
     } catch (_) {}
+  }
+
+  void _notificarCotacoesAtualizadas() => notifyListeners();
+
+  void _garantirCotacoes() {
+    unawaited(
+      TaxaCambioService.instance.garantirCotacoes(
+        moedasOrigem: itensSalvos.map((item) => item.moeda),
+        moedaDestino: _moedaPreferida.codigo,
+      ),
+    );
   }
 
   void _gravarSnapshotLocal(String snapshot, {String? chave}) {
     final chaveFinal = chave ?? _chavePersistenciaAtual;
     if (chaveFinal == null) return;
-    gravarPersistenciaLocal(chaveFinal, snapshot);
-    _snapshotLocalCarregado = snapshot;
+    unawaited(
+      gravarPersistenciaLocal(chaveFinal, snapshot).catchError((Object erro) {
+        debugPrint('Não foi possível guardar o estado local da conta: $erro');
+      }),
+    );
   }
 
   void persistirAgora() {
@@ -815,18 +903,28 @@ class StaAppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _ordenarFavoritoNoTopo() {
+  bool _ordenarFavoritoNoTopo() {
     final favIndex = _roteiros.indexWhere((r) => r.isFavorito);
     if (favIndex > 0) {
       final fav = _roteiros.removeAt(favIndex);
       _roteiros.insert(0, fav);
+      return true;
     }
+    return false;
+  }
+
+  void criarRoteiro(RoteiroModel roteiro) {
+    _roteiros.insert(0, roteiro);
+    _ordenarFavoritoNoTopo();
+    _salvarEstadoPersistido();
+    notifyListeners();
   }
 
   void alternarFavorito(String roteiroId) {
     for (final r in _roteiros) {
       r.isFavorito = (r.id == roteiroId);
     }
+    _ordenarFavoritoNoTopo();
     _salvarEstadoPersistido();
     notifyListeners();
   }
@@ -883,32 +981,77 @@ class StaAppState extends ChangeNotifier {
   }
 
   String formatarPrecoItem(ItemRoteiro item) {
-    if (item.precoEstimado == 0 && item.precoEmReais == 0) {
+    if (item.precoEstimado == 0) {
       return 'Gratuito';
     }
-    if (item.moeda == _moedaPreferida.codigo) {
+    final moedaOrigem = item.moeda.trim().toUpperCase();
+    if (moedaOrigem == _moedaPreferida.codigo) {
       return _moedaPreferida.formatarValor(item.precoEstimado);
     }
-    final convertido = _moedaPreferida.converterDeReais(item.precoEmReais);
-    return _moedaPreferida.formatarValor(convertido);
+    final convertido = TaxaCambioService.instance.converter(
+      item.precoEstimado,
+      moedaOrigem,
+      _moedaPreferida.codigo,
+    );
+    if (convertido != null) return _moedaPreferida.formatarValor(convertido);
+    final simboloOrigem = MoedaPreferida.values
+        .where((moeda) => moeda.codigo == moedaOrigem)
+        .firstOrNull
+        ?.simbolo;
+    final valorOriginal = moedaOrigem == 'JPY'
+        ? item.precoEstimado.round().toString()
+        : item.precoEstimado.toStringAsFixed(2).replaceAll('.', ',');
+    return '${simboloOrigem ?? moedaOrigem} $valorOriginal';
   }
 
-  double valorItemNaMoedaPreferida(ItemRoteiro item) {
-    if (item.moeda == _moedaPreferida.codigo) {
+  double? valorItemNaMoedaPreferida(ItemRoteiro item) {
+    if (item.precoEstimado == 0) return 0;
+    if (item.moeda.trim().toUpperCase() == _moedaPreferida.codigo) {
       return item.precoEstimado;
     }
-    return _moedaPreferida.converterDeReais(item.precoEmReais);
+    return TaxaCambioService.instance.converter(
+      item.precoEstimado,
+      item.moeda,
+      _moedaPreferida.codigo,
+    );
   }
 
-  void incluirItemNoRoteiro(String roteiroId, ItemRoteiro item) {
+  void incluirItemNoRoteiro(
+    String roteiroId,
+    ItemRoteiro item, {
+    String? idSugestaoOriginal,
+  }) {
     final idx = _roteiros.indexWhere((r) => r.id == roteiroId);
     if (idx < 0) return;
+    if (_roteiros[idx].itens.any((existente) => existente.id == item.id)) {
+      return;
+    }
     _roteiros[idx].itens.insert(0, item);
-    _sugestoesGlobais.removeWhere((i) => i.id == item.id);
-    _standByCapturas.removeWhere((i) => i.id == item.id);
+    final idsParaRemover = {
+      item.id,
+      if (idSugestaoOriginal != null) idSugestaoOriginal,
+    };
+    _sugestoesGlobais.removeWhere((i) => idsParaRemover.contains(i.id));
+    _standByCapturas.removeWhere((i) => idsParaRemover.contains(i.id));
     _salvarEstadoPersistido();
     notifyListeners();
     unawaited(_sincronizarNovoItem(item));
+  }
+
+  void removerItemDoRoteiro(String roteiroId, String itemId) {
+    final roteiro = _roteiros.where((r) => r.id == roteiroId).firstOrNull;
+    if (roteiro == null) return;
+    final removidos = roteiro.itens.where((item) => item.id == itemId).toList();
+    if (removidos.isEmpty) return;
+    roteiro.itens.removeWhere((item) => item.id == itemId);
+    for (final item in removidos) {
+      if (!_sugestoesGlobais.any((salvo) => salvo.id == item.id) &&
+          !_standByCapturas.any((salvo) => salvo.id == item.id)) {
+        _sugestoesGlobais.add(item);
+      }
+    }
+    _salvarEstadoPersistido();
+    notifyListeners();
   }
 
   void definirModoInclusaoPadrao(ModoInclusaoPadrao novoModo) {
@@ -936,6 +1079,7 @@ class StaAppState extends ChangeNotifier {
     if (_moedaPreferida == novaMoeda) return;
     _moedaPreferida = novaMoeda;
     _salvarEstadoPersistido();
+    _garantirCotacoes();
     notifyListeners();
   }
 

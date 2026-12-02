@@ -92,6 +92,12 @@ public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbCon
             entity.Property(x => x.Requisitos)
                 .HasConversion<int>();
 
+            entity.Property(x => x.StatusPagamento)
+                .HasConversion<int>();
+
+            entity.Property(x => x.EstadoIngressoAntesPagamento)
+                .HasConversion<int>();
+
             entity.Property(x => x.TipoAgendamento)
                 .HasConversion<string>()
                 .HasMaxLength(30);

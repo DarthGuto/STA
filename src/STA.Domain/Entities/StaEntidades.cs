@@ -40,6 +40,20 @@ public enum RequisitosVisita
     DataEHorario = 2
 }
 
+public enum StatusPagamentoItem
+{
+    Gratuito = 1,
+    AguardandoPagamento = 2,
+    Pago = 3
+}
+
+public enum EstadoIngressoItem
+{
+    EntradaLivre = 1,
+    Necessario = 2,
+    Obtido = 3
+}
+
 /// <summary>
 /// Completude dos dados extraídos. "Completo" não garante, por si só,
 /// que todos os dados estejam factualmente corretos.
@@ -145,6 +159,8 @@ public sealed class ItemSalvo
     public CompromissoVisita Compromisso { get; set; } = CompromissoVisita.Livre;
     public RequisitosVisita Requisitos { get; set; } = RequisitosVisita.Nenhum;
     public bool IngressoAdquirido { get; set; }
+    public StatusPagamentoItem StatusPagamento { get; set; } = StatusPagamentoItem.Gratuito;
+    public EstadoIngressoItem? EstadoIngressoAntesPagamento { get; set; }
 
     // Restrições de visita
     public TipoAgendamentoItem TipoAgendamento { get; set; } = TipoAgendamentoItem.Livre;

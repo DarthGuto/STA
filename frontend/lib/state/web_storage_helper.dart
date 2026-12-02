@@ -1,7 +1,24 @@
-import 'web_storage_stub.dart'
-    if (dart.library.js_interop) 'web_storage_web.dart' as impl;
+import 'web_storage_native.dart'
+    if (dart.library.js_interop) 'web_storage_web.dart'
+    as impl;
 
-String? lerPersistenciaLocal(String chave) => impl.lerLocalStorage(chave);
+Future<void> _filaPersistenciaLocal = Future<void>.value();
 
-void gravarPersistenciaLocal(String chave, String valor) =>
-    impl.gravarLocalStorage(chave, valor);
+Future<String?> lerPersistenciaLocal(String chave) =>
+    impl.lerLocalStorage(chave);
+
+Future<void> gravarPersistenciaLocal(String chave, String valor) {
+  final operacao = _filaPersistenciaLocal
+      .catchError((Object _) {})
+      .then((_) => impl.gravarLocalStorage(chave, valor));
+  _filaPersistenciaLocal = operacao;
+  return operacao;
+}
+
+Future<void> removerPersistenciaLocal(String chave) {
+  final operacao = _filaPersistenciaLocal
+      .catchError((Object _) {})
+      .then((_) => impl.removerLocalStorage(chave));
+  _filaPersistenciaLocal = operacao;
+  return operacao;
+}

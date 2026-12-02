@@ -36,11 +36,11 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** 429 de cota diária não gera espera improdutiva e marca a tentativa com clareza para o fallback e o Runner.
 
 ### 2.2 Moeda de referência do usuário (padrão USD)
-- [ ] Adicionar a moeda de referência nas preferências/perfil, com USD como padrão.
+- [x] A preferência de moeda fica no estado sincronizado por usuário; USD passa a ser o padrão quando ainda não há escolha salva.
 - **Pronto quando:** o usuário lê e atualiza a moeda, e o sistema assume USD quando não configurada.
 
 ### 2.3 Visão consolidada e orçamento na moeda de referência
-- [ ] Criar serviço de conversão que consolida totais e orçamentos do roteiro na moeda de referência, sem alterar `(ValorEstimado, Moeda)` dos itens.
+- [x] Serviço consulta cotações de referência diárias, mantém cache local e converte preços exibidos e totais na moeda preferida sem alterar `(ValorEstimado, Moeda)` dos itens.
 - **Pronto quando:** a visão consolidada mostra totais convertidos sem poluir os cards diários.
 - **Depende de:** 2.2. Também resolve as taxas fixas do front (3.2, item 6).
 
@@ -69,34 +69,23 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 
 ### 3.1 P0 — Bugs críticos
 
-1. [ ] **Pago/exclusão no detalhe não persistem** (`RoteiroDetalheScreen`)
-   - Problema: marcar como pago ou remover item altera `widget.roteiro.itens` em memória, sem notificar nem persistir no `StaAppState`.
-   - Problema 2: `indexOf(item)` pode retornar -1 (RangeError) se o status de pago for alternado mais de uma vez com o modal aberto, porque `item` aponta para a instância antiga.
-   - Problema 3: depois de marcar como pago, o usuário não consegue desfazer a ação sem fechar e abrir o item novamente.
-   - Correção: mover as operações para métodos do `StaAppState`, localizar o item por `id` e permitir alternar pago/não pago sem fechar o detalhe.
+1. [x] **Pago/exclusão no detalhe persistem** (`RoteiroDetalheScreen`): o detalhe atualiza o item por ID no `StaAppState`, mantém a ação de pago reversível sem fechar e remove do roteiro preservando o item na biblioteca.
 
-2. [ ] **Conversão de moeda errada na captura por imagem** (`IncluirItemScreen._capturarComImagePicker`)
-   - Problema: `moedaPreferida.converterParaReais(analise.precoEstimado)` aplica a taxa da moeda preferida do usuário, em vez de converter a partir de `analise.moeda`. Valor em JPY é tratado como BRL.
-   - Correção: guardar `(valor, analise.moeda)` no item, como no back-end (1.1). Se precisar converter, converter a partir da moeda real.
+2. [x] **Conversão de moeda na captura por imagem** (`IncluirItemScreen` e fila de análises): o valor auxiliar em reais usa a taxa da moeda identificada na análise; `(valor, moeda)` originais permanecem no item.
 
-3. [ ] **Mesmo `id` ao copiar sugestão para um roteiro** (`RoteiroDetalheScreen`)
-   - Problema: a cópia mantém `id: sug.id`, gerando duplicatas entre roteiros ou no mesmo roteiro e afetando `removerItens` e a deduplicação.
-   - Correção: gerar novo `id` ao copiar.
+3. [x] **Mesmo `id` ao copiar sugestão para um roteiro** (`RoteiroDetalheScreen`): cada cópia recebe novo ID; a sugestão original é removida da coleção local ao concluir a inclusão.
 
-4. [ ] **Ordenação inicial do `StaAppState`**
-   - Problema: `_ordenarFavoritoNoTopo()` roda depois de `_carregarEstadoPersistido()` mas não salva a reordenação, e o getter `roteiros` não garante o favorito no topo após mutações.
-   - Correção: ordenar e persistir em um único ponto, depois de qualquer mutação.
+4. [x] **Ordenação inicial do `StaAppState`**: reordenação após carregar estado agora é persistida; ao escolher favorito, ele volta para o topo.
 
-5. [ ] **Política de rede e perfil de resolução não aplicados**
-   - Problema: `PoliticaRedeEnvio.apenasWifi` e `PerfilResolucaoCamera` aparecem na tela e vão como metadado, mas não bloqueiam nem enfileiram o envio, e o perfil não é tratado no fluxo.
-   - Correção: aplicar a política antes do envio (enfileirar em stand-by quando restrita) e aplicar o perfil na captura.
+5. [x] **Política de rede e perfil de resolução aplicados**: câmera e galeria usam `PerfilResolucaoCamera`; a fila espera quando a rede atual não satisfaz `PoliticaRedeEnvio`, informa o estado e retoma automaticamente quando a conexão permitida volta.
 
-6. [ ] **Biblioteca pessoal some após reiniciar o app/API**
+6. [x] **Biblioteca pessoal some após reiniciar o app/API**
    - Problema observado em 01/12/2026: após reiniciar Flutter e APIs, a conta continuou existindo, mas itens pessoais anteriores deixaram de aparecer; permaneceram sugestões genéricas, novas adições e roteiros.
-   - Correção: localizar a origem dos dados ausentes (storage local por usuário, migração de chave antiga e resposta da API); nunca substituir o estado local por uma resposta vazia/fracassada da API e preservar/restaurar dados anteriores.
+   - Causa: o commit `affd049` trocou a chave local `sta_local_state_v1` pela chave por usuário `sta_local_state_v2_<id>` sem migrar o estado antigo; além disso, o helper nativo não persistia dados e só o navegador tinha armazenamento local.
+   - Correção: migrar o snapshot legado uma única vez para o primeiro usuário autenticado, sem reaproveitá-lo em outras contas; persistir snapshots também no armazenamento nativo; carregar o backup local antes da API e reenviá-lo quando o servidor estiver vazio, sem apagar a cópia local em falhas de rede.
    - **Pronto quando:** itens da conta continuam visíveis depois de reiniciar Flutter e APIs, com a mesma conta, sem misturar conteúdo entre usuários.
 
-7. [ ] **Adicionar ao roteiro não pode marcar o item como certeza**
+7. [x] **Adicionar ao roteiro não pode marcar o item como certeza**
    - Problema: o card exibe `status` (“Desejado”/“Confirmado”) e a inclusão manual no roteiro define “Confirmado”, confundindo planejamento no roteiro com a certeza pessoal do usuário.
    - Correção: a certeza só muda quando o usuário a escolhe explicitamente na edição do item; adicionar ao roteiro não deve alterar essa decisão.
 
@@ -104,21 +93,25 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
    - Problema: itens existentes, inclusive itens analisados pela IA, não exibem sempre uma ação de edição acessível.
    - Correção: disponibilizar o lápis em todos os itens salvos, abrindo a edição do mesmo item e preservando seu ID.
 
+9. [x] **Estados independentes de pagamento e ingresso**: pagamento percorre Gratuito → Aguardando pagamento → Pago; ingresso percorre Entrada livre → Ingresso necessário → Ingresso adquirido. Marcar explicitamente como Imprescindível preenche Aguardando pagamento quando há valor e Ingresso necessário quando há data marcada/validade. Estados ficam separados da certeza e são persistidos no estado local e na API.
+
 ### 3.2 P1 — Pontos de atenção
 
-1. [ ] **Criação de roteiro fora do `StaAppState`**: hoje insere direto em `StaAppState.instance.roteiros` e chama `persistirAgora()`. Centralizar em um método do estado, junto com a ordenação.
+1. [x] **Criação de roteiro fora do `StaAppState`**: centralizada em um método do estado, junto com a ordenação.
 2. [ ] **Paleta de acessibilidade parcial** (`RoteiroDetalheScreen`): trocar `tealPrimary`, `coralAction` e `sunYellow` fixos por `AppColors.activePrimary`, `activeAction` e `activeHighlight`, como nas outras telas.
-3. [ ] **`ItemRoteiro` com `Expando` e sem `==`/`hashCode`**: o estado de `pagoAntecipadamente` fica fora do campo e não há igualdade estrutural. Avaliar mover para campo do modelo e implementar `==`/`hashCode`.
+3. [ ] **`ItemRoteiro` sem `==`/`hashCode`**: `pagoAntecipadamente` agora é campo final do modelo; avaliar igualdade estrutural separadamente.
 4. [ ] **Dados mockados com referências compartilhadas**: `MockRoteirosData` reaproveita `itensToquioKyoto.take(...)` em `rot-02` e `rot-03` com os mesmos IDs e `roteiroId: 'rot-01'`. Apagar um item em um roteiro pode removê-lo dos outros. Dar IDs e `roteiroId` próprios por roteiro.
 5. [ ] **Erros engolidos na persistência**: `catch` em `web_storage_*.dart` e `catch (_) {}` no `StaAppState` escondem quota excedida, storage bloqueado e JSON inválido. Registrar e mostrar feedback.
-6. [ ] **Câmbio fixo e `localhost:5000`**: cotações fixas no enum `MoedaPreferida` (ver 2.3) e URL padrão do serviço de IA apontando para `localhost`, que não funciona em celular físico nem em emulador. Tornar a URL configurável.
+6. [ ] **URL padrão `localhost`**: a URL padrão do serviço de IA não funciona em celular físico nem em emulador. Tornar a URL configurável. Cotações fixas removidas (ver 2.3).
 7. [ ] **Botões animados duplicados**: `_ActionPulse`, `_TapBounceButton` e `_ConfigPulseButton` repetem a mesma estrutura. Extrair um widget compartilhado.
 8. [ ] **Dependência possivelmente sem uso**: `material_ui: ^1.1.0` no `pubspec.yaml`. Confirmar e remover se não for usada.
 9. [ ] **Identificação da conta nas configurações**: exibir o e-mail da conta autenticada. Manter login por e-mail como forma inicial de acesso; avaliar login por nome de usuário posteriormente.
+10. [ ] **Ação de localização consistente em todo o app**: sempre que um item de roteiro mostrar endereço ou localização, tornar o texto e/ou ícone acionável e sugerir abrir no app de preferência da pessoa (Google Maps, Apple Maps, Waze ou Uber), com fallback se o app não estiver instalado. Avaliar, separadamente, a viabilidade de um mapa embutido com solução gratuita. Considerar Lyft, Cabify e 99 futuramente, se fizer sentido.
+11. [ ] **Menu adaptado por plataforma**: diferenciar as opções de configurações entre navegador e app nativo no celular. Na versão web, explicar ou ocultar opções que o navegador não consegue detectar/aplicar com confiabilidade (como distinguir Wi-Fi de rede celular); no app nativo, manter as opções compatíveis com os recursos do dispositivo.
 
 ### 3.3 Fluxo de captura e importação por IA
 - [ ] **Captura contínua pela câmera:** verificar o tamanho da imagem, reduzir a cópia de envio quando necessário segundo o perfil de qualidade e enfileirar a análise sem bloquear a câmera. Permitir novas fotos enquanto as anteriores são enviadas ou analisadas.
-- [ ] **Política de rede na fila:** quando a preferência for “Apenas Wi-Fi”, manter os envios aguardando até haver conexão permitida; informar o estado da fila sem apagar nem perder capturas.
+- [x] **Política de rede na fila:** quando a preferência for “Apenas Wi-Fi”, manter os envios aguardando até haver Wi-Fi; informar o estado da fila e retomar os envios quando a conexão permitida voltar.
 - [ ] **Galeria com uma imagem:** manter a imagem visível durante o processamento, com indicação/animação de análise; ao receber o resultado, exibir o item real para revisão. Como ele já foi salvo na biblioteca global, editar confirmação, requisito de ingresso e data/horário deve atualizar esse mesmo item.
 - [ ] **Galeria com várias imagens:** aceitar seleção múltipla, mostrar processamento por imagem ou no banner, preservar a ordem de envio e exibir os resultados em dois grupos: primeiro itens completos, depois itens parciais/requerendo revisão; dentro de cada grupo, respeitar a ordem de envio.
 - [ ] **Revisão e destino:** permitir selecionar itens retornados para associar ao roteiro escolhido; itens não selecionados continuam como sugestões globais. Campos confirmados, requisito de ingresso e data/horário devem persistir na entrada correspondente.

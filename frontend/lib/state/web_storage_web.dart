@@ -6,7 +6,10 @@ external JSString? _lsGetItem(JSString key);
 @JS('window.localStorage.setItem')
 external void _lsSetItem(JSString key, JSString value);
 
-String? lerLocalStorage(String chave) {
+@JS('window.localStorage.removeItem')
+external void _lsRemoveItem(JSString key);
+
+Future<String?> lerLocalStorage(String chave) async {
   try {
     final res = _lsGetItem(chave.toJS);
     return res?.toDart;
@@ -15,8 +18,10 @@ String? lerLocalStorage(String chave) {
   }
 }
 
-void gravarLocalStorage(String chave, String valor) {
-  try {
-    _lsSetItem(chave.toJS, valor.toJS);
-  } catch (_) {}
+Future<void> gravarLocalStorage(String chave, String valor) async {
+  _lsSetItem(chave.toJS, valor.toJS);
+}
+
+Future<void> removerLocalStorage(String chave) async {
+  _lsRemoveItem(chave.toJS);
 }

@@ -9,9 +9,11 @@ import 'package:frontend/screens/incluir_item_screen.dart';
 import 'package:frontend/screens/login_screen.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/fila_analise_capturas_service.dart';
+import 'package:frontend/services/taxa_cambio_service.dart';
 import 'package:frontend/screens/roteiro_detalhe_screen.dart';
 import 'package:frontend/state/app_state.dart';
 import 'package:frontend/services/item_salvo_sync_service.dart';
+import 'package:frontend/widgets/item_detalhe_sheet.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -85,6 +87,10 @@ class AppColors {
 
 enum TipoAgendamentoItem { livre, dataFixa, janelaValidade }
 
+enum StatusPagamentoItem { gratuito, aguardandoPagamento, pago }
+
+enum EstadoIngressoItem { entradaLivre, necessario, obtido }
+
 enum CategoriaItem {
   transporte(label: 'Transporte', icon: Icons.train_outlined),
   hospedagem(label: 'Hospedagem', icon: Icons.hotel_outlined),
@@ -114,16 +120,8 @@ class ItemRoteiro {
   final double precoEstimado;
   final String moeda;
   final double precoEmReais;
-  // pagoAntecipadamente: o valor inicial vem do construtor (que continua const),
-  // mas pode ser alterado em memória pelo setter abaixo. A tela de detalhe faz
-  // `item.pagoAntecipadamente = ...`, e um campo não-final impediria o `const`
-  // que o mock_roteiros_data.dart usa.
-  static final Expando<bool> _pagoAlterado = Expando<bool>(
-    'pagoAntecipadamente',
-  );
-  final bool _pagoInicial;
-  bool get pagoAntecipadamente => _pagoAlterado[this] ?? _pagoInicial;
-  set pagoAntecipadamente(bool valor) => _pagoAlterado[this] = valor;
+  final StatusPagamentoItem statusPagamento;
+  bool get pagoAntecipadamente => statusPagamento == StatusPagamentoItem.pago;
   final String codigoReserva;
   final String status;
   final int prioridade;
@@ -142,11 +140,21 @@ class ItemRoteiro {
   /// Indica que a pessoa já adquiriu o ingresso ou a reserva necessária.
   final bool ingressoAdquirido;
 
+  /// Estado que o botão de pagamento deve restaurar ao voltar para Grátis.
+  /// Nulo quando não há uma alteração de ingresso pendente de reversão.
+  final EstadoIngressoItem? estadoIngressoAntesPagamento;
+
   /// Define se o item pode ser movido livremente, tem data fixa ou janela.
   final TipoAgendamentoItem tipoAgendamento;
   final DateTime? dataFixa;
   final DateTime? validoDe;
   final DateTime? validoAte;
+
+  EstadoIngressoItem get estadoIngresso => !requerIngresso
+      ? EstadoIngressoItem.entradaLivre
+      : ingressoAdquirido
+      ? EstadoIngressoItem.obtido
+      : EstadoIngressoItem.necessario;
 
   bool get temDataFixa =>
       tipoAgendamento == TipoAgendamentoItem.dataFixa && dataFixa != null;
@@ -174,6 +182,7 @@ class ItemRoteiro {
     required this.moeda,
     required this.precoEmReais,
     required bool pagoAntecipadamente,
+    StatusPagamentoItem? statusPagamento,
     required this.codigoReserva,
     required this.status,
     required this.prioridade,
@@ -184,18 +193,27 @@ class ItemRoteiro {
     this.certeza = false,
     this.requerIngresso = false,
     this.ingressoAdquirido = false,
+    this.estadoIngressoAntesPagamento,
     this.tipoAgendamento = TipoAgendamentoItem.livre,
     this.dataFixa,
     this.validoDe,
     this.validoAte,
-  }) : _pagoInicial = pagoAntecipadamente;
+  }) : statusPagamento =
+           statusPagamento ??
+           (pagoAntecipadamente
+               ? StatusPagamentoItem.pago
+               : precoEstimado > 0
+               ? StatusPagamentoItem.aguardandoPagamento
+               : StatusPagamentoItem.gratuito);
 
   ItemRoteiro copyWith({
     bool? pagoAntecipadamente,
+    StatusPagamentoItem? statusPagamento,
     String? status,
     bool? certeza,
     bool? requerIngresso,
     bool? ingressoAdquirido,
+    EstadoIngressoItem? estadoIngresso,
     TipoAgendamentoItem? tipoAgendamento,
     DateTime? dataFixa,
     DateTime? validoDe,
@@ -203,6 +221,67 @@ class ItemRoteiro {
     bool limparDataFixa = false,
     bool limparValidade = false,
   }) {
+    final statusPagamentoNovo =
+        statusPagamento ??
+        (pagoAntecipadamente == null
+            ? this.statusPagamento
+            : pagoAntecipadamente
+            ? StatusPagamentoItem.pago
+            : precoEstimado > 0
+            ? StatusPagamentoItem.aguardandoPagamento
+            : StatusPagamentoItem.gratuito);
+    final requerIngressoNovo = requerIngresso ?? this.requerIngresso;
+    final ingressoAdquiridoNovo = ingressoAdquirido ?? this.ingressoAdquirido;
+    var estadoIngressoNovo =
+        estadoIngresso ??
+        (!requerIngressoNovo
+            ? EstadoIngressoItem.entradaLivre
+            : ingressoAdquiridoNovo
+            ? EstadoIngressoItem.obtido
+            : EstadoIngressoItem.necessario);
+    var statusPagamentoFinal = statusPagamentoNovo;
+    final alterouIngressoManualmente =
+        estadoIngresso != null ||
+        requerIngresso != null ||
+        ingressoAdquirido != null;
+    final alterouPagamento =
+        statusPagamento != null || pagoAntecipadamente != null;
+    var estadoIngressoAntesPagamentoNovo = alterouIngressoManualmente
+        ? null
+        : estadoIngressoAntesPagamento;
+
+    if (alterouIngressoManualmente &&
+        (estadoIngresso == EstadoIngressoItem.entradaLivre ||
+            requerIngresso == false)) {
+      estadoIngressoNovo = EstadoIngressoItem.entradaLivre;
+      statusPagamentoFinal = StatusPagamentoItem.gratuito;
+    } else if (alterouIngressoManualmente &&
+        statusPagamentoNovo == StatusPagamentoItem.pago) {
+      estadoIngressoNovo = EstadoIngressoItem.obtido;
+      statusPagamentoFinal = StatusPagamentoItem.pago;
+    } else if (alterouIngressoManualmente &&
+        estadoIngressoNovo == EstadoIngressoItem.obtido &&
+        statusPagamentoNovo == StatusPagamentoItem.aguardandoPagamento) {
+      statusPagamentoFinal = StatusPagamentoItem.pago;
+    } else if (alterouPagamento &&
+        statusPagamentoNovo == StatusPagamentoItem.gratuito) {
+      if (estadoIngressoAntesPagamentoNovo != null) {
+        estadoIngressoNovo = estadoIngressoAntesPagamentoNovo;
+      }
+      estadoIngressoAntesPagamentoNovo = null;
+    } else if (alterouPagamento &&
+        statusPagamentoNovo == StatusPagamentoItem.aguardandoPagamento) {
+      estadoIngressoAntesPagamentoNovo ??= estadoIngressoNovo;
+      if (estadoIngressoNovo == EstadoIngressoItem.entradaLivre) {
+        estadoIngressoNovo = EstadoIngressoItem.necessario;
+      }
+    } else if (alterouPagamento &&
+        statusPagamentoNovo == StatusPagamentoItem.pago) {
+      estadoIngressoAntesPagamentoNovo ??= estadoIngressoNovo;
+      estadoIngressoNovo = EstadoIngressoItem.obtido;
+      statusPagamentoFinal = StatusPagamentoItem.pago;
+    }
+
     return ItemRoteiro(
       id: id,
       roteiroId: roteiroId,
@@ -220,7 +299,8 @@ class ItemRoteiro {
       precoEstimado: precoEstimado,
       moeda: moeda,
       precoEmReais: precoEmReais,
-      pagoAntecipadamente: pagoAntecipadamente ?? this.pagoAntecipadamente,
+      pagoAntecipadamente: statusPagamentoFinal == StatusPagamentoItem.pago,
+      statusPagamento: statusPagamentoFinal,
       codigoReserva: codigoReserva,
       status: status ?? this.status,
       prioridade: prioridade,
@@ -229,8 +309,9 @@ class ItemRoteiro {
       tags: tags,
       comentario: comentario,
       certeza: certeza ?? this.certeza,
-      requerIngresso: requerIngresso ?? this.requerIngresso,
-      ingressoAdquirido: ingressoAdquirido ?? this.ingressoAdquirido,
+      requerIngresso: estadoIngressoNovo != EstadoIngressoItem.entradaLivre,
+      ingressoAdquirido: estadoIngressoNovo == EstadoIngressoItem.obtido,
+      estadoIngressoAntesPagamento: estadoIngressoAntesPagamentoNovo,
       tipoAgendamento: tipoAgendamento ?? this.tipoAgendamento,
       dataFixa: limparDataFixa ? null : dataFixa ?? this.dataFixa,
       validoDe: limparValidade ? null : validoDe ?? this.validoDe,
@@ -472,7 +553,6 @@ class _RevisarLoteCapturasScreenState
               .id;
     }
 
-    final moeda = StaAppState.instance.moedaPreferida;
     final resultados = <_ItemRevisaoLote>[];
     for (var indice = 0; indice < lote.resultados.length; indice++) {
       final resultado = lote.resultados[indice];
@@ -499,7 +579,13 @@ class _RevisarLoteCapturasScreenState
         duracaoMinutos: 60,
         precoEstimado: resultado.precoEstimado,
         moeda: resultado.moeda,
-        precoEmReais: moeda.converterParaReais(resultado.precoEstimado),
+        precoEmReais:
+            TaxaCambioService.instance.converter(
+              resultado.precoEstimado,
+              resultado.moeda,
+              'BRL',
+            ) ??
+            0,
         pagoAntecipadamente: false,
         codigoReserva: resultado.veioDaApi
             ? 'IA-${resultado.modeloEfetivo ?? 'API'}'
@@ -555,6 +641,8 @@ class _RevisarLoteCapturasScreenState
         certeza: atualizado.certeza,
         requerIngresso: atualizado.requerIngresso,
         ingressoAdquirido: atualizado.ingressoAdquirido,
+        estadoIngressoAntesPagamento: atualizado.estadoIngressoAntesPagamento,
+        statusPagamento: atualizado.statusPagamento,
         tipoAgendamento: atualizado.tipoAgendamento,
         dataFixa: atualizado.dataFixa,
         horarioFixo: atualizado.horarioInicio,
@@ -635,8 +723,9 @@ class _RevisarLoteCapturasScreenState
             moeda: item.moeda,
             precoEmReais: item.precoEmReais,
             pagoAntecipadamente: item.pagoAntecipadamente,
+            statusPagamento: item.statusPagamento,
             codigoReserva: item.codigoReserva,
-            status: item.certeza ? 'Confirmado' : 'Desejado',
+            status: item.certeza ? 'Imprescindível' : 'Desejado',
             prioridade: item.prioridade,
             avaliacao: item.avaliacao,
             linkExterno: item.linkExterno,
@@ -645,6 +734,7 @@ class _RevisarLoteCapturasScreenState
             certeza: item.certeza,
             requerIngresso: item.requerIngresso,
             ingressoAdquirido: item.ingressoAdquirido,
+            estadoIngressoAntesPagamento: item.estadoIngressoAntesPagamento,
             tipoAgendamento: item.tipoAgendamento,
             dataFixa: item.dataFixa,
             validoDe: item.validoDe,
@@ -1024,6 +1114,48 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
     }
 
     final item = widget.item;
+    final marcouComoImprescindivel = _certeza && !item.certeza;
+    var statusPagamento = item.statusPagamento;
+    var estadoIngresso = !_requerIngresso
+        ? EstadoIngressoItem.entradaLivre
+        : _ingressoAdquirido
+        ? EstadoIngressoItem.obtido
+        : EstadoIngressoItem.necessario;
+    var estadoIngressoAntesPagamento = item.estadoIngressoAntesPagamento;
+    final alterouIngressoManualmente = estadoIngresso != item.estadoIngresso;
+    if (alterouIngressoManualmente) {
+      estadoIngressoAntesPagamento = null;
+    }
+    if (!_requerIngresso) {
+      statusPagamento = StatusPagamentoItem.gratuito;
+    }
+    if (marcouComoImprescindivel &&
+        item.precoEstimado > 0 &&
+        statusPagamento != StatusPagamentoItem.pago) {
+      statusPagamento = StatusPagamentoItem.aguardandoPagamento;
+    }
+    if (marcouComoImprescindivel &&
+        _requerIngresso == item.requerIngresso &&
+        _ingressoAdquirido == item.ingressoAdquirido &&
+        (_tipo == TipoAgendamentoItem.dataFixa ||
+            _tipo == TipoAgendamentoItem.janelaValidade) &&
+        estadoIngresso == EstadoIngressoItem.entradaLivre) {
+      estadoIngresso = EstadoIngressoItem.necessario;
+    }
+    if (statusPagamento == StatusPagamentoItem.pago &&
+        estadoIngresso != EstadoIngressoItem.entradaLivre) {
+      estadoIngressoAntesPagamento ??= estadoIngresso;
+      estadoIngresso = EstadoIngressoItem.obtido;
+    } else if (statusPagamento == StatusPagamentoItem.aguardandoPagamento &&
+        estadoIngresso == EstadoIngressoItem.entradaLivre) {
+      estadoIngressoAntesPagamento ??= estadoIngresso;
+      estadoIngresso = EstadoIngressoItem.necessario;
+    } else if (statusPagamento == StatusPagamentoItem.gratuito &&
+        !alterouIngressoManualmente &&
+        estadoIngressoAntesPagamento != null) {
+      estadoIngresso = estadoIngressoAntesPagamento;
+      estadoIngressoAntesPagamento = null;
+    }
     Navigator.of(context).pop(
       ItemRoteiro(
         id: item.id,
@@ -1043,16 +1175,22 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
         moeda: item.moeda,
         precoEmReais: item.precoEmReais,
         pagoAntecipadamente: item.pagoAntecipadamente,
+        statusPagamento: statusPagamento,
         codigoReserva: item.codigoReserva,
-        status: item.status,
+        status: _certeza ? 'Imprescindível' : 'Desejado',
         prioridade: item.prioridade,
         avaliacao: item.avaliacao,
         linkExterno: item.linkExterno,
         tags: item.tags,
         comentario: item.comentario,
         certeza: _certeza,
-        requerIngresso: _requerIngresso,
-        ingressoAdquirido: _requerIngresso && _ingressoAdquirido,
+        requerIngresso: estadoIngresso != EstadoIngressoItem.entradaLivre
+            ? true
+            : _requerIngresso,
+        ingressoAdquirido:
+            estadoIngresso == EstadoIngressoItem.obtido ||
+            (_requerIngresso && _ingressoAdquirido),
+        estadoIngressoAntesPagamento: estadoIngressoAntesPagamento,
         tipoAgendamento: _tipo,
         dataFixa: _tipo == TipoAgendamentoItem.dataFixa ? _dataFixa : null,
         validoDe: _tipo == TipoAgendamentoItem.janelaValidade
@@ -1130,7 +1268,7 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
                 title: const Text(
-                  'É certeza que vou',
+                  'Vibe / Prioridade',
                   style: TextStyle(color: AppColors.textDark),
                 ),
                 subtitle: const Text(
@@ -1722,6 +1860,8 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
         certeza: item.certeza,
         requerIngresso: item.requerIngresso,
         ingressoAdquirido: item.ingressoAdquirido,
+        estadoIngressoAntesPagamento: item.estadoIngressoAntesPagamento,
+        statusPagamento: item.statusPagamento,
         tipoAgendamento: item.tipoAgendamento,
         dataFixa: item.dataFixa,
         horarioFixo: item.horarioInicio,
@@ -1736,7 +1876,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
   Future<void> _abrirDetalheItemSalvo(ItemRoteiro item) async {
     HapticFeedback.selectionClick();
     var itemAtual = item;
-    await showModalBottomSheet<void>(
+    final solicitouEdicao = await showModalBottomSheet<bool>(
       context: context,
       backgroundColor: AppColors.cardSurface,
       isScrollControlled: true,
@@ -1744,184 +1884,26 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) {
-          void atualizar(
-            ItemRoteiro atualizado, {
-            bool sincronizarRegras = true,
-          }) {
-            setSheetState(() => itemAtual = atualizado);
-            if (sincronizarRegras) {
-              unawaited(_salvarRegrasItemSalvo(atualizado));
-            } else {
-              StaAppState.instance.atualizarItemSalvo(atualizado);
-            }
-          }
-
-          final local = itemAtual.endereco.trim().isNotEmpty
-              ? itemAtual.endereco.trim()
-              : itemAtual.bairroOuRegiao.trim().isNotEmpty
-              ? itemAtual.bairroOuRegiao.trim()
-              : itemAtual.localNome.trim();
-          return SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              24,
-              16,
-              24,
-              24 + MediaQuery.of(context).viewInsets.bottom,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 18),
-                    decoration: BoxDecoration(
-                      color: AppColors.borderSubtle,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                ),
-                Row(
-                  children: [
-                    Icon(
-                      itemAtual.categoria.icon,
-                      color: AppColors.activePrimary,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      itemAtual.categoria.label,
-                      style: TextStyle(
-                        color: AppColors.activePrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      tooltip: 'Fechar',
-                      onPressed: () => Navigator.of(sheetContext).pop(),
-                      icon: const Icon(Icons.close_rounded),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  itemAtual.nome,
-                  style: const TextStyle(
-                    color: AppColors.textDark,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                if (itemAtual.subtitulo.trim().isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    itemAtual.subtitulo,
-                    style: TextStyle(
-                      color: AppColors.textDark.withValues(alpha: 0.72),
-                      fontSize: 15,
-                      height: 1.35,
-                    ),
-                  ),
-                ],
-                if (local.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.location_on_outlined,
-                        color: AppColors.activePrimary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          local,
-                          style: const TextStyle(color: AppColors.textDark),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                if (itemAtual.comentario.trim().isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: AppColors.backgroundCreme,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppColors.borderSubtle),
-                    ),
-                    child: Text(itemAtual.comentario),
-                  ),
-                ],
-                const SizedBox(height: 20),
-                Text(
-                  'SEU PLANO',
-                  style: TextStyle(
-                    color: AppColors.activePrimary,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.7,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    _DestaqueItemSalvo(
-                      titulo: 'Imprescindível',
-                      icone: Icons.star_rounded,
-                      ativo: itemAtual.certeza,
-                      onTap: () {
-                        final certeza = !itemAtual.certeza;
-                        atualizar(
-                          itemAtual.copyWith(
-                            certeza: certeza,
-                            status: certeza ? 'Imprescindível' : 'Desejado',
-                          ),
-                        );
-                      },
-                    ),
-                    _DestaqueItemSalvo(
-                      titulo: 'Ingresso necessário',
-                      icone: Icons.confirmation_number_outlined,
-                      ativo: itemAtual.requerIngresso,
-                      onTap: () {
-                        final requer = !itemAtual.requerIngresso;
-                        atualizar(
-                          itemAtual.copyWith(
-                            requerIngresso: requer,
-                            ingressoAdquirido:
-                                requer && itemAtual.ingressoAdquirido,
-                          ),
-                        );
-                      },
-                    ),
-                    _DestaqueItemSalvo(
-                      titulo: itemAtual.pagoAntecipadamente
-                          ? 'Pago · tocar para desfazer'
-                          : 'Pago',
-                      icone: Icons.payments_outlined,
-                      ativo: itemAtual.pagoAntecipadamente,
-                      onTap: () => atualizar(
-                        itemAtual.copyWith(
-                          pagoAntecipadamente: !itemAtual.pagoAntecipadamente,
-                        ),
-                        sincronizarRegras: false,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          );
+      builder: (sheetContext) => ItemDetalheSheet(
+        item: itemAtual,
+        etiquetaDia: StaAppState.instance.formatarEtiquetaDia(
+          itemAtual.roteiroId,
+          itemAtual.diaPrevisto,
+        ),
+        podeExcluir: false,
+        onAtualizar: (atualizado) {
+          itemAtual = atualizado;
+          unawaited(_salvarRegrasItemSalvo(atualizado));
         },
+        onEditar: () => Navigator.of(sheetContext).pop(true),
       ),
     );
+    if (solicitouEdicao == true && mounted) {
+      final atualizado = await editarRegrasItem(context, itemAtual);
+      if (atualizado != null) {
+        await _salvarRegrasItemSalvo(atualizado);
+      }
+    }
   }
 
   Future<void> _abrirConfiguracoes() async {
@@ -2062,8 +2044,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                       onPressed: () {
                         final nome = tituloController.text.trim();
                         if (nome.isEmpty) return;
-                        StaAppState.instance.roteiros.insert(
-                          0,
+                        StaAppState.instance.criarRoteiro(
                           RoteiroModel(
                             id: DateTime.now().millisecondsSinceEpoch
                                 .toString(),
@@ -2072,7 +2053,6 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                             isFavorito: StaAppState.instance.roteiros.isEmpty,
                           ),
                         );
-                        StaAppState.instance.persistirAgora();
                         setState(() {});
                         Navigator.of(context).pop();
                       },
@@ -2578,66 +2558,6 @@ class _ItemSalvoHomeCard extends StatelessWidget {
                     ),
                   ],
                 ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DestaqueItemSalvo extends StatelessWidget {
-  final String titulo;
-  final IconData icone;
-  final bool ativo;
-  final VoidCallback onTap;
-
-  const _DestaqueItemSalvo({
-    required this.titulo,
-    required this.icone,
-    required this.ativo,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: ativo
-          ? AppColors.activePrimary.withValues(alpha: 0.14)
-          : AppColors.backgroundCreme,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 54, minWidth: 145),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: ativo ? AppColors.activePrimary : AppColors.borderSubtle,
-              width: ativo ? 2 : 1,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icone,
-                color: ativo ? AppColors.activePrimary : AppColors.textDark,
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  titulo,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: ativo ? AppColors.activePrimary : AppColors.textDark,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
             ],
           ),
         ),
