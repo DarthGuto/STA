@@ -81,6 +81,9 @@ public sealed class Usuario
     public required string Email { get; set; }
     public string? Nome { get; set; }
     public string? SenhaHash { get; set; }
+    public string? HashCodigoRedefinicaoSenha { get; set; }
+    public DateTimeOffset? ExpiraCodigoRedefinicaoSenhaEm { get; set; }
+    public int TentativasCodigoRedefinicaoSenha { get; set; }
     public string? GoogleSubjectId { get; set; }
     public string? AvatarUrl { get; set; }
     public DateTimeOffset CriadoEm { get; set; } = DateTimeOffset.UtcNow;

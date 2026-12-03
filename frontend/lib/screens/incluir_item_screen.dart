@@ -3,15 +3,25 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:frontend/widgets/animated_action_button.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/captura_ia_service.dart';
+import 'package:frontend/screens/cardapio_screen.dart';
 import 'package:frontend/services/fila_analise_capturas_service.dart';
 import 'package:frontend/services/item_salvo_sync_service.dart';
 import 'package:frontend/services/taxa_cambio_service.dart';
 import 'package:frontend/state/app_state.dart';
+import 'package:frontend/widgets/acao_localizacao.dart';
 import 'package:image_picker/image_picker.dart';
+
+class ResultadoInclusaoItem {
+  final String mensagem;
+  final String? loteImagemUnicaId;
+
+  const ResultadoInclusaoItem({required this.mensagem, this.loteImagemUnicaId});
+}
 
 class IncluirItemScreen extends StatefulWidget {
   final List<RoteiroModel>? roteiros;
@@ -39,6 +49,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
   String? _loteGaleriaIndividualId;
   Uint8List? _imagemGaleriaIndividual;
   bool _aguardandoResultadoGaleria = false;
+  final List<ImagemParaAnaliseCaptura> _capturasCameraPendentes = [];
   late String _roteiroDestinoId;
 
   final _nomeCtrl = TextEditingController();
@@ -213,6 +224,17 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
   }
 
   void _alternarModo(bool paraCamera) {
+    if (!paraCamera && _capturasCameraPendentes.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Feche a câmera para enviar as fotos ou remova as capturas que não deseja manter.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     HapticFeedback.selectionClick();
     setState(() {
       _modoCamera = paraCamera;
@@ -392,22 +414,39 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
       final nomeArquivo = foto.name.trim().isEmpty
           ? 'captura_camera.jpg'
           : foto.name.trim();
-      FilaAnaliseCapturasService.instance.enfileirar(
-        imagens: [
+      if (fonte == ImageSource.camera) {
+        if (_capturasCameraPendentes.length >= 200) {
+          throw StateError(
+            'É possível capturar no máximo 200 imagens por lote.',
+          );
+        }
+        _capturasCameraPendentes.add(
           ImagemParaAnaliseCaptura.deBytes(
             bytesImagem: bytesImagem,
             nomeArquivo: nomeArquivo,
             mimeType: foto.mimeType,
           ),
-        ],
-        roteiroId: _roteiroDestinoId,
-        diaPrevisto: 1,
-        origem: fonte == ImageSource.camera ? 'CAMERA' : 'GALERIA',
-      );
+        );
+      } else {
+        FilaAnaliseCapturasService.instance.enfileirar(
+          imagens: [
+            ImagemParaAnaliseCaptura.deBytes(
+              bytesImagem: bytesImagem,
+              nomeArquivo: nomeArquivo,
+              mimeType: foto.mimeType,
+            ),
+          ],
+          roteiroId: _roteiroDestinoId,
+          diaPrevisto: 1,
+          origem: 'CAMERA',
+        );
+      }
 
       setState(() {
         _processandoCaptura = false;
-        _statusProcessamento = 'Foto adicionada à fila de análise.';
+        _statusProcessamento = fonte == ImageSource.camera
+            ? 'Foto adicionada à sessão. Você pode removê-la antes de enviar.'
+            : 'Foto adicionada à fila de análise.';
       });
     } on PlatformException catch (e) {
       if (!mounted) return;
@@ -434,8 +473,49 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     }
   }
 
+  void _fecharCaptura() {
+    final imagens = List<ImagemParaAnaliseCaptura>.of(_capturasCameraPendentes);
+    if (imagens.isEmpty) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final loteId = FilaAnaliseCapturasService.instance.enfileirar(
+      imagens: imagens,
+      roteiroId: _roteiroDestinoId,
+      diaPrevisto: 1,
+      origem: 'CAMERA',
+    );
+    _capturasCameraPendentes.clear();
+    if (imagens.length == 1) {
+      Navigator.of(context).pop(
+        ResultadoInclusaoItem(
+          mensagem: 'Imagem enviada para análise em segundo plano.',
+          loteImagemUnicaId: loteId,
+        ),
+      );
+      return;
+    }
+    Navigator.of(context).pop(
+      ResultadoInclusaoItem(
+        mensagem:
+            '${imagens.length} imagens seguem em processamento em segundo plano.',
+      ),
+    );
+  }
+
   Future<void> _capturarLoteGaleria() async {
     if (_processandoCaptura) return;
+    if (_capturasCameraPendentes.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Feche a câmera para enviar as fotos antes de abrir a galeria.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     HapticFeedback.mediumImpact();
     setState(() {
       _processandoCaptura = true;
@@ -497,18 +577,12 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
           roteiroId: _roteiroDestinoId,
           diaPrevisto: 1,
         );
-        setState(() {
-          _processandoCaptura = false;
-          _aguardandoResultadoGaleria = true;
-          _loteGaleriaIndividualId = loteId;
-          _imagemGaleriaIndividual = Uint8List.fromList(bytesImagem);
-          _itemCapturado = null;
-          _itensLoteCapturados = [];
-          _itensLoteSelecionados = {};
-          _avisoUltimaAnalise = null;
-          _limparImagemOriginalCapturada();
-        });
-        _aoAtualizarFilaCapturas();
+        Navigator.of(context).pop(
+          ResultadoInclusaoItem(
+            mensagem: 'Imagem enviada para análise em segundo plano.',
+            loteImagemUnicaId: loteId,
+          ),
+        );
         return;
       }
 
@@ -537,7 +611,10 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
 
       setState(() => _processandoCaptura = false);
       Navigator.of(context).pop(
-        '${fotos.length} ${fotos.length == 1 ? 'imagem adicionada' : 'imagens adicionadas'} à fila de análise. Você pode continuar usando o app.',
+        ResultadoInclusaoItem(
+          mensagem:
+              '${fotos.length} imagens adicionadas à fila de análise. Você pode continuar usando o app.',
+        ),
       );
     } on PlatformException catch (e) {
       if (!mounted) return;
@@ -719,6 +796,12 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
           ],
         ),
         behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(
+          16,
+          0,
+          16,
+          MediaQuery.of(context).size.width < 600 ? 112 : 24,
+        ),
         duration: const Duration(seconds: 5),
       ),
     );
@@ -863,21 +946,24 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                           ),
                                         ),
                                         const SizedBox(height: 2),
-                                        Text(
-                                          '${item.categoria.label} · ${item.bairroOuRegiao}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: AppColors.textDark
-                                                .withValues(alpha: 0.68),
-                                            fontSize: 12.5,
+                                        AcaoLocalizacao(
+                                          item: item,
+                                          child: Text(
+                                            '${item.categoria.label} · ${item.bairroOuRegiao}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: AppColors.textDark
+                                                  .withValues(alpha: 0.68),
+                                              fontSize: 12.5,
+                                            ),
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
                                   const SizedBox(width: 8),
-                                  _ActionPulse(
+                                  AnimatedActionButton(
                                     hoverZoom: 0.05,
                                     pulse: 0.07,
                                     onTap: () {
@@ -887,7 +973,9 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                       );
                                       Navigator.of(sheetContext).pop();
                                       Navigator.of(this.context).pop(
-                                        'Recuperado de Stand-by para sugestões',
+                                        const ResultadoInclusaoItem(
+                                          mensagem: 'Recuperado de Stand-by para sugestões',
+                                        ),
                                       );
                                     },
                                     child: Container(
@@ -1020,7 +1108,9 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
       destino.id,
       _itemVinculadoAoRoteiro(item, destino),
     );
-    Navigator.of(context).pop('Incluído em "${destino.titulo}"');
+    Navigator.of(
+      context,
+    ).pop(ResultadoInclusaoItem(mensagem: 'Incluído em "${destino.titulo}"'));
   }
 
   void _salvarLote({required bool incluirNoRoteiro}) {
@@ -1058,11 +1148,16 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
         );
       }
       Navigator.of(context).pop(
-        '${selecionados.length} ${selecionados.length == 1 ? 'item incluído' : 'itens incluídos'} em "${destino.titulo}"',
+        ResultadoInclusaoItem(
+          mensagem:
+              '${selecionados.length} ${selecionados.length == 1 ? 'item incluído' : 'itens incluídos'} em "${destino.titulo}"',
+        ),
       );
     } else {
       // Todos os resultados já estão salvos nas sugestões desde que chegaram.
-      Navigator.of(context).pop('Itens mantidos nas sugestões');
+      Navigator.of(context).pop(
+        const ResultadoInclusaoItem(mensagem: 'Itens mantidos nas sugestões'),
+      );
     }
   }
 
@@ -1132,10 +1227,16 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
 
     if (incluirNoRoteiro && destino != null) {
       StaAppState.instance.incluirItemNoRoteiro(destino.id, novo);
-      Navigator.of(context).pop('Incluído em "${destino.titulo}"');
+      Navigator.of(
+        context,
+      ).pop(ResultadoInclusaoItem(mensagem: 'Incluído em "${destino.titulo}"'));
     } else {
       StaAppState.instance.adicionarSugestaoGlobal(novo);
-      Navigator.of(context).pop('Salvo nas sugestões para qualquer roteiro');
+      Navigator.of(context).pop(
+        const ResultadoInclusaoItem(
+          mensagem: 'Salvo nas sugestões para qualquer roteiro',
+        ),
+      );
     }
   }
 
@@ -1166,10 +1267,10 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
               child: Row(
                 children: [
-                  _ActionPulse(
+                  AnimatedActionButton(
                     hoverZoom: 0.10,
                     pulse: 0.12,
-                    onTap: () => Navigator.of(context).pop(),
+                    onTap: _fecharCaptura,
                     child: Container(
                       width: 44,
                       height: 44,
@@ -1185,8 +1286,24 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                     ),
                   ),
                   const Spacer(),
+                  IconButton(
+                    tooltip: 'Ler cardápio',
+                    onPressed: _processandoCaptura
+                        ? null
+                        : () => Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (_) => CardapioScreen(
+                                roteiroInicial: _roteiroDestino,
+                              ),
+                            ),
+                          ),
+                    icon: const Icon(
+                      Icons.restaurant_menu_rounded,
+                      color: Colors.white,
+                    ),
+                  ),
                   if (qtdStandBy > 0)
-                    _ActionPulse(
+                    AnimatedActionButton(
                       hoverZoom: 0.06,
                       pulse: 0.08,
                       onTap: _abrirModalStandBy,
@@ -1367,6 +1484,77 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                 fontSize: 12.5,
                               ),
                             ),
+                            if (_capturasCameraPendentes.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              Text(
+                                '${_capturasCameraPendentes.length} ${_capturasCameraPendentes.length == 1 ? 'foto pronta' : 'fotos prontas'} · toque no × para descartar uma captura',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.86),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                height: 62,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  shrinkWrap: true,
+                                  itemCount: _capturasCameraPendentes.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: 8),
+                                  itemBuilder: (context, index) {
+                                    final imagem =
+                                        _capturasCameraPendentes[index];
+                                    final bytes = imagem.previewBytes;
+                                    if (bytes == null) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          child: Image.memory(
+                                            bytes,
+                                            width: 58,
+                                            height: 58,
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                        Positioned(
+                                          top: -5,
+                                          right: -5,
+                                          child: GestureDetector(
+                                            onTap: () => setState(() {
+                                              _capturasCameraPendentes.removeAt(
+                                                index,
+                                              );
+                                            }),
+                                            child: Container(
+                                              width: 22,
+                                              height: 22,
+                                              decoration: BoxDecoration(
+                                                color: AppColors.activeAction,
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: const Icon(
+                                                Icons.close_rounded,
+                                                size: 15,
+                                                color: AppColors.textDark,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
                             if (_avisoUltimaAnalise != null) ...[
                               const SizedBox(height: 10),
                               Padding(
@@ -1484,9 +1672,12 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                             StaAppState.instance.adicionarSugestaoGlobal(
                               _itemCapturado!,
                             );
-                            Navigator.of(
-                              context,
-                            ).pop('Salvo nas sugestões de todos os roteiros');
+                            Navigator.of(context).pop(
+                              const ResultadoInclusaoItem(
+                                mensagem:
+                                    'Salvo nas sugestões de todos os roteiros',
+                              ),
+                            );
                           },
                         ),
                       ),
@@ -1505,7 +1696,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                     label: 'Galeria',
                     onTap: () => _capturarComImagePicker(ImageSource.gallery),
                   ),
-                  _ActionPulse(
+                  AnimatedActionButton(
                     hoverZoom: 0.06,
                     pulse: 0.10,
                     onTap: _aoTocarDisparadorCamera,
@@ -1561,7 +1752,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
               child: Row(
                 children: [
-                  _ActionPulse(
+                  AnimatedActionButton(
                     hoverZoom: 0.10,
                     pulse: 0.12,
                     onTap: () => Navigator.of(context).pop(),
@@ -1591,7 +1782,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                       ),
                     ),
                   ),
-                  _ActionPulse(
+                  AnimatedActionButton(
                     hoverZoom: 0.06,
                     pulse: 0.08,
                     onTap: () => _alternarModo(true),
@@ -1956,7 +2147,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: _ActionPulse(
+                    child: AnimatedActionButton(
                       onTap: () => _salvarManual(incluirNoRoteiro: false),
                       child: Container(
                         height: 52,
@@ -1981,7 +2172,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     flex: 2,
-                    child: _ActionPulse(
+                    child: AnimatedActionButton(
                       onTap: () => _salvarManual(incluirNoRoteiro: true),
                       child: Container(
                         height: 52,
@@ -2169,13 +2360,18 @@ class _CardLoteCaptura extends StatelessWidget {
                               fontWeight: FontWeight.w700,
                             ),
                           ),
-                          Text(
-                            entrada.item.bairroOuRegiao,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: AppColors.textDark.withValues(alpha: 0.65),
-                              fontSize: 11.5,
+                          AcaoLocalizacao(
+                            item: entrada.item,
+                            child: Text(
+                              entrada.item.bairroOuRegiao,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: AppColors.textDark.withValues(
+                                  alpha: 0.65,
+                                ),
+                                fontSize: 11.5,
+                              ),
                             ),
                           ),
                         ],
@@ -2407,7 +2603,7 @@ class _CardPosCaptura extends StatelessWidget {
                   ),
                   padding: EdgeInsets.zero,
                 ),
-              _ActionPulse(
+              AnimatedActionButton(
                 hoverZoom: 0.06,
                 pulse: 0.08,
                 onTap: onDescartarParaStandBy,
@@ -2450,11 +2646,14 @@ class _CardPosCaptura extends StatelessWidget {
               fontWeight: FontWeight.w700,
             ),
           ),
-          Text(
-            '${item.categoria.label} · ${item.bairroOuRegiao}',
-            style: TextStyle(
-              color: AppColors.textDark.withValues(alpha: 0.7),
-              fontSize: 12.5,
+          AcaoLocalizacao(
+            item: item,
+            child: Text(
+              '${item.categoria.label} · ${item.bairroOuRegiao}',
+              style: TextStyle(
+                color: AppColors.textDark.withValues(alpha: 0.7),
+                fontSize: 12.5,
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -2511,7 +2710,7 @@ class _CardPosCaptura extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: _ActionPulse(
+                child: AnimatedActionButton(
                   onTap: onManterApenasSugestao,
                   child: Container(
                     height: 44,
@@ -2536,7 +2735,7 @@ class _CardPosCaptura extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 flex: 2,
-                child: _ActionPulse(
+                child: AnimatedActionButton(
                   onTap: onIncluirNoRoteiro,
                   child: Container(
                     height: 44,
@@ -2586,7 +2785,7 @@ class _CameraSideControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _ActionPulse(
+    return AnimatedActionButton(
       hoverZoom: 0.08,
       pulse: 0.10,
       onTap: onTap,
@@ -2659,7 +2858,7 @@ class _PresetChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _ActionPulse(
+    return AnimatedActionButton(
       hoverZoom: 0.05,
       pulse: 0.07,
       onTap: onTap,
@@ -2684,88 +2883,6 @@ class _PresetChip extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ActionPulse extends StatefulWidget {
-  final Widget child;
-  final VoidCallback onTap;
-  final double hoverZoom;
-  final double pulse;
-
-  const _ActionPulse({
-    required this.child,
-    required this.onTap,
-    this.hoverZoom = 0.07,
-    this.pulse = 0.08,
-  });
-
-  @override
-  State<_ActionPulse> createState() => _ActionPulseState();
-}
-
-class _ActionPulseState extends State<_ActionPulse>
-    with TickerProviderStateMixin {
-  late final AnimationController _hover;
-  late final AnimationController _down;
-  late final AnimationController _pulse;
-
-  @override
-  void initState() {
-    super.initState();
-    _hover = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 160),
-      reverseDuration: const Duration(milliseconds: 220),
-    );
-    _down = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 90),
-      reverseDuration: const Duration(milliseconds: 180),
-    );
-    _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 420),
-    );
-  }
-
-  @override
-  void dispose() {
-    _hover.dispose();
-    _down.dispose();
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => _hover.forward(),
-      onExit: (_) => _hover.reverse(),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => _down.forward(),
-        onTapUp: (_) => _down.reverse(),
-        onTapCancel: () => _down.reverse(),
-        onTap: () {
-          _pulse.forward(from: 0.0);
-          widget.onTap();
-        },
-        child: AnimatedBuilder(
-          animation: Listenable.merge([_hover, _down, _pulse]),
-          builder: (context, child) {
-            final h = Curves.easeOutCubic.transform(_hover.value);
-            final d = Curves.easeOut.transform(_down.value);
-            final p = math.sin(math.pi * _pulse.value);
-            final scale =
-                1.0 + widget.hoverZoom * h - 0.04 * d + widget.pulse * p;
-            return Transform.scale(scale: scale, child: child);
-          },
-          child: widget.child,
         ),
       ),
     );

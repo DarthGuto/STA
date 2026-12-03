@@ -1,0 +1,55 @@
+envVarGroups:
+  - name: sta-stage-ai-internal
+    envVars:
+      - key: STA_AI_SERVICE_TOKEN
+        generateValue: true
+
+services:
+  - type: web
+    name: sta-ai-stage
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./src/STA.AiService/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: sta-stage-ai-internal
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Staging
+      - key: EXTRATOR_PROVIDER
+        value: openrouter
+      - key: EXTRATOR_BASE_URL
+        value: https://openrouter.ai/api/v1/chat/completions
+      - key: EXTRATOR_API_KEY
+        sync: false
+      - key: EXTRATOR_MODELS
+        sync: false
+
+  - type: web
+    name: sta-api-stage
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./src/STA.Api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: sta-stage-ai-internal
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Staging
+      - key: ConnectionStrings__Default
+        sync: false
+      - key: Jwt__Issuer
+        value: sta-api-stage
+      - key: Jwt__Audience
+        value: sta-client-stage
+      - key: Jwt__ChaveSecreta
+        generateValue: true
+      - key: STA_AI_SERVICE_URL
+        fromService:
+          type: web
+          name: sta-ai-stage
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: Email__ResetCodePepper
+        generateValue: true

@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/auth_service.dart';
+import 'package:frontend/services/configuracao_provedor_ia_service.dart';
+import 'package:frontend/services/sta_api_config.dart';
 import 'package:frontend/state/app_state.dart';
 import 'package:http/http.dart' as http;
 
@@ -24,6 +26,7 @@ class ResultadoAnaliseCaptura {
   final int? tempoMs;
   final String? aviso;
   final bool requerRevisao;
+  final String? motivoRevisao;
   final String completudeDados;
   final String? itemSalvoId;
 
@@ -43,6 +46,7 @@ class ResultadoAnaliseCaptura {
     this.tempoMs,
     this.aviso,
     this.requerRevisao = false,
+    this.motivoRevisao,
     this.completudeDados = 'NaoAvaliado',
     this.itemSalvoId,
   });
@@ -83,12 +87,14 @@ class ImagemParaAnaliseCaptura {
   final Stream<List<int>> Function() abrirConteudo;
   final String nomeArquivo;
   final String? mimeType;
+  final Uint8List? previewBytes;
 
   const ImagemParaAnaliseCaptura({
     required this.tamanhoBytes,
     required this.abrirConteudo,
     required this.nomeArquivo,
     this.mimeType,
+    this.previewBytes,
   });
 
   factory ImagemParaAnaliseCaptura.deBytes({
@@ -101,6 +107,7 @@ class ImagemParaAnaliseCaptura {
       abrirConteudo: () => Stream<List<int>>.value(bytesImagem),
       nomeArquivo: nomeArquivo,
       mimeType: mimeType,
+      previewBytes: bytesImagem,
     );
   }
 }
@@ -110,24 +117,8 @@ class CapturaIaService {
 
   static final CapturaIaService instance = CapturaIaService._();
 
-  /// Prioridade máxima: --dart-define=STA_API_BASE_URL=...
-  static const String _staApiBaseUrlDefine = String.fromEnvironment(
-    'STA_API_BASE_URL',
-    defaultValue: '',
-  );
-
   String resolverBaseUrlApi() {
-    final definida = _staApiBaseUrlDefine.trim();
-    if (definida.isNotEmpty) {
-      return definida.replaceAll(RegExp(r'/+$'), '');
-    }
-
-    final hostBruto = Uri.base.host.trim();
-    final host = hostBruto.isEmpty ? 'localhost' : hostBruto;
-    final esquema = (Uri.base.scheme == 'https') ? 'https' : 'http';
-    final porta = (host == 'localhost' || host == '127.0.0.1') ? 5265 : 8080;
-
-    return '$esquema://$host:$porta';
+    return StaApiConfig.resolverBaseUrl();
   }
 
   Map<String, String> _headersAuth(String? bearerToken) {
@@ -182,18 +173,70 @@ class CapturaIaService {
 
     final estado = StaAppState.instance;
     final perfil = estado.perfilResolucaoCamera;
-    final politica = estado.politicaRedeEnvio;
     final moeda = estado.moedaPreferida;
     final baseUrl = resolverBaseUrlApi();
+
+    final configuracaoPessoal = await ConfiguracaoProvedorIaService.instance
+        .carregar();
+    final chavePessoal = configuracaoPessoal.chaveConfigurada
+        ? await ConfiguracaoProvedorIaService.instance.lerChaveParaRequisicao()
+        : null;
+    if (chavePessoal?.trim().isNotEmpty == true) {
+      final resultados = <ResultadoAnaliseCaptura>[];
+      var concluidas = 0;
+      var falhas = 0;
+      for (var indice = 0; indice < imagens.length; indice++) {
+        final imagem = imagens[indice];
+        ResultadoAnaliseCaptura resultado;
+        try {
+          resultado = await _analisarDiretoNoProvedor(
+            imagem: imagem,
+            config: configuracaoPessoal,
+            chave: chavePessoal!,
+            perfil: perfil,
+            moeda: moeda,
+          );
+        } catch (_) {
+          falhas++;
+          resultado = _fallbackLocal(
+            nomeArquivo: imagem.nomeArquivo,
+            roteiroId: roteiroId,
+            perfil: perfil,
+            moeda: moeda,
+            resumoPerfil:
+                '${perfil.label} · análise direta pelo provedor pessoal',
+            aviso: 'Não foi possível analisar esta imagem no provedor escolhido. Verifique a chave, o modelo e a conexão.',
+          );
+        }
+        resultados.add(resultado);
+        concluidas++;
+        try {
+          aoConcluirImagem?.call(indice, resultado);
+          aoAtualizarProgresso?.call(
+            ProgressoAnaliseImagem(
+              loteId: null,
+              totalImagens: imagens.length,
+              pendentes: imagens.length - concluidas,
+              processando: 0,
+              concluidos: concluidas - falhas,
+              falhas: falhas,
+            ),
+          );
+        } catch (_) {
+          // O feedback visual não deve interromper as análises seguintes.
+        }
+      }
+      return resultados;
+    }
+
     final tokenRecebido = bearerToken?.trim() ?? '';
     final tokenEfetivo = tokenRecebido.isNotEmpty
         ? tokenRecebido
         : StaAuthService.instance.accessToken;
 
+    // A fila já impede o envio quando a rede não atende à preferência. A
+    // preferência, por si só, não é um erro nem um motivo para avisar o usuário.
     String? avisoPolitica;
-    if (politica == PoliticaRedeEnvio.apenasWifi) {
-      avisoPolitica = 'Política "Apenas Wi-Fi" ativa: capturas em rede celular podem exigir Wi-Fi ou envio manual.';
-    }
 
     if (tokenEfetivo == null || tokenEfetivo.isEmpty) {
       const msgAuth =
@@ -467,6 +510,178 @@ class CapturaIaService {
     }
   }
 
+  Future<ResultadoAnaliseCaptura> _analisarDiretoNoProvedor({
+    required ImagemParaAnaliseCaptura imagem,
+    required ConfiguracaoProvedorIa config,
+    required String chave,
+    required PerfilResolucaoCamera perfil,
+    required MoedaPreferida moeda,
+  }) async {
+    final bytes = await imagem.abrirConteudo().fold<List<int>>(
+      <int>[],
+      (acumulado, bloco) => acumulado..addAll(bloco),
+    );
+    final mime = _resolverMimeType(imagem.nomeArquivo, imagem.mimeType);
+    final endpoint = config.provedor.endpoint;
+    final Uri uri;
+    final Map<String, String> headers;
+    final Map<String, dynamic> payload;
+    final dataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
+    final prompt = '''
+Analise esta imagem de viagem e extraia os lugares, restaurantes, experiências, hospedagens, pontos de interesse ou itens de compra citados. Não invente dados. Retorne JSON com a forma {"itens":[{"nome":"...","categoria":"Comida|Experiencia|Hospedagem|PontoDeInteresse|Compras","endereco":null,"valorEstimado":null,"moeda":null,"notas":null,"descricao":null,"requerRevisao":false,"motivoRevisao":null}]}. Para este fluxo, priorize o item mais destacado na imagem. Sinalize revisão somente se a pessoa puder resolver uma ambiguidade concreta conferindo ou editando o item; falta de preço/endereço não exige revisão. Se requerRevisao=true, informe motivoRevisao com a ação que falta. Preço e moeda só podem ser preenchidos quando estiverem explícitos.
+''';
+
+    if (config.provedor == ProvedorIaPessoal.gemini) {
+      uri = Uri.parse(
+        '$endpoint/v1beta/models/${Uri.encodeComponent(config.modelo)}:generateContent',
+      );
+      headers = {'Content-Type': 'application/json', 'x-goog-api-key': chave};
+      payload = {
+        'contents': [
+          {
+            'parts': [
+              {'text': prompt},
+              {
+                'inline_data': {'mime_type': mime, 'data': base64Encode(bytes)},
+              },
+            ],
+          },
+        ],
+        'generationConfig': {
+          'temperature': 0.1,
+          'responseMimeType': 'application/json',
+        },
+      };
+    } else {
+      final caminho = switch (config.provedor) {
+        ProvedorIaPessoal.openAi => '/v1/chat/completions',
+        ProvedorIaPessoal.openRouter => '/api/v1/chat/completions',
+        ProvedorIaPessoal.groq => '/openai/v1/chat/completions',
+        ProvedorIaPessoal.mistral => '/v1/chat/completions',
+        ProvedorIaPessoal.gemini => throw StateError('Provedor inválido.'),
+      };
+      uri = Uri.parse('$endpoint$caminho');
+      headers = {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $chave',
+      };
+      payload = {
+        'model': config.modelo,
+        'temperature': 0.1,
+        'response_format': {'type': 'json_object'},
+        'messages': [
+          {
+            'role': 'user',
+            'content': [
+              {'type': 'text', 'text': prompt},
+              {
+                'type': 'image_url',
+                'image_url': {'url': dataUrl},
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    final requisicao = http.Request('POST', uri)
+      ..followRedirects = false
+      ..headers.addAll(headers)
+      ..body = jsonEncode(payload);
+    final cliente = http.Client();
+    late final http.Response resposta;
+    try {
+      final streamed = await cliente
+          .send(requisicao)
+          .timeout(const Duration(minutes: 2));
+      resposta = await http.Response.fromStream(streamed);
+    } finally {
+      cliente.close();
+    }
+    if (resposta.statusCode < 200 || resposta.statusCode >= 300) {
+      throw StateError('Provedor de IA retornou HTTP ${resposta.statusCode}.');
+    }
+    final root = jsonDecode(resposta.body);
+    final texto = config.provedor == ProvedorIaPessoal.gemini
+        ? _lerTextoGemini(root)
+        : _lerTextoOpenAi(root);
+    final extraido = jsonDecode(texto);
+    final lista = extraido is List
+        ? extraido
+        : extraido is Map
+        ? (extraido['itens'] as List? ?? extraido['items'] as List? ?? const [])
+        : const [];
+    if (lista.isEmpty || lista.first is! Map) {
+      throw const FormatException(
+        'O provedor não retornou um item utilizável.',
+      );
+    }
+    final item = Map<String, dynamic>.from(lista.first as Map);
+    final nome = (_campo(item, 'nome') ?? '').toString().trim();
+    if (nome.isEmpty) {
+      throw const FormatException('O provedor não identificou o nome do item.');
+    }
+    final motivo = (_campo(item, 'motivoRevisao') ?? '').toString().trim();
+    final requerRevisao = _campo(item, 'requerRevisao') == true;
+    final preco = _campo(item, 'valorEstimado');
+    return ResultadoAnaliseCaptura(
+      nome: nome,
+      categoria: _mapearCategoriaBackend(
+        (_campo(item, 'categoria') ?? '').toString(),
+      ),
+      subtitulo: (_campo(item, 'descricao') ?? '').toString(),
+      localNome: nome,
+      bairroOuRegiao: (_campo(item, 'endereco') ?? 'A confirmar').toString(),
+      endereco: (_campo(item, 'endereco') ?? '').toString(),
+      precoEstimado: preco is num ? preco.toDouble() : 0,
+      moeda: (_campo(item, 'moeda') ?? moeda.codigo).toString(),
+      comentario: (_campo(item, 'notas') ?? '').toString(),
+      resumoPerfilAplicado:
+          '${perfil.label} · análise direta com ${config.provedor.rotulo}',
+      veioDaApi: true,
+      modeloEfetivo: '${config.provedor.name}:${config.modelo}',
+      requerRevisao: requerRevisao,
+      motivoRevisao: requerRevisao
+          ? (motivo.isEmpty ? 'Confira o nome e a categoria do item.' : motivo)
+          : null,
+      completudeDados: requerRevisao ? 'Parcial' : 'Completo',
+    );
+  }
+
+  String _lerTextoGemini(dynamic resposta) {
+    if (resposta is! Map)
+      throw const FormatException('Resposta inválida do provedor.');
+    final candidates = resposta['candidates'];
+    if (candidates is! List || candidates.isEmpty || candidates.first is! Map) {
+      throw const FormatException('Resposta vazia do provedor.');
+    }
+    final content = (candidates.first as Map)['content'];
+    final parts = content is Map ? content['parts'] : null;
+    if (parts is! List || parts.isEmpty || parts.first is! Map) {
+      throw const FormatException('Resposta sem conteúdo do provedor.');
+    }
+    return ((parts.first as Map)['text'] ?? '').toString();
+  }
+
+  String _lerTextoOpenAi(dynamic resposta) {
+    if (resposta is! Map)
+      throw const FormatException('Resposta inválida do provedor.');
+    final choices = resposta['choices'];
+    if (choices is! List || choices.isEmpty || choices.first is! Map) {
+      throw const FormatException('Resposta vazia do provedor.');
+    }
+    final message = (choices.first as Map)['message'];
+    final content = message is Map ? message['content'] : null;
+    if (content is String) return content;
+    if (content is List) {
+      return content
+          .whereType<Map>()
+          .map((part) => (part['text'] ?? '').toString())
+          .join();
+    }
+    throw const FormatException('Resposta sem conteúdo do provedor.');
+  }
+
   ResultadoAnaliseCaptura _resultadoDoJob({
     required Map<String, dynamic> detalhe,
     required ImagemParaAnaliseCaptura imagem,
@@ -535,12 +750,15 @@ class CapturaIaService {
     final preco = valorRaw is num ? valorRaw.toDouble() : 0.0;
     final moedaExtraida = (_campo(item, 'moeda') ?? moeda.codigo).toString();
     final requerRevisao = _campo(item, 'requerRevisao') == true;
+    final motivoRevisao = (_campo(item, 'motivoRevisao') ?? '')
+        .toString()
+        .trim();
     final completudeDados = (_campo(item, 'completudeDados') ?? 'NaoAvaliado')
         .toString();
     final possivelDuplicata = _campo(item, 'possivelDuplicata') == true;
     final comentarios = <String>[
       if (mensagemUsuario.isNotEmpty) mensagemUsuario,
-      if (requerRevisao) 'Requer revisão',
+      if (requerRevisao && motivoRevisao.isNotEmpty) motivoRevisao,
       if (possivelDuplicata) 'Possível duplicata',
       if (avisoPolitica != null) avisoPolitica,
     ];
@@ -563,6 +781,11 @@ class CapturaIaService {
       tempoMs: tempoMs,
       aviso: avisoPolitica,
       requerRevisao: requerRevisao,
+      motivoRevisao: requerRevisao
+          ? (motivoRevisao.isEmpty
+                ? 'Confira o nome e a categoria identificados na imagem.'
+                : motivoRevisao)
+          : null,
       completudeDados: completudeDados,
       itemSalvoId: _campo(item, 'id')?.toString(),
     );
@@ -705,6 +928,7 @@ class CapturaIaService {
       veioDaApi: false,
       aviso: aviso,
       requerRevisao: true,
+      motivoRevisao: 'Não foi possível concluir a análise. Tente novamente com uma imagem mais nítida.',
       completudeDados: 'Parcial',
     );
   }

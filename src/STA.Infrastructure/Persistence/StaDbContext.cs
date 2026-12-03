@@ -33,6 +33,7 @@ public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbCon
 
             entity.Property(u => u.Nome).HasMaxLength(160);
             entity.Property(u => u.SenhaHash).HasMaxLength(500);
+            entity.Property(u => u.HashCodigoRedefinicaoSenha).HasMaxLength(64);
             entity.Property(u => u.GoogleSubjectId).HasMaxLength(256);
             entity.HasIndex(u => u.GoogleSubjectId);
             entity.Property(u => u.AvatarUrl).HasMaxLength(512);

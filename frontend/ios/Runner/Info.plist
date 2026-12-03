@@ -26,6 +26,19 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Durante o desenvolvimento, o STA pode acessar a API local; no uso normal, autentica e sincroniza com o serviço remoto.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>O STA usa a câmera para fotografar locais, ingressos e informações de viagem e analisar esses dados.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>O STA acessa suas fotos para selecionar imagens e analisar informações de viagem.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>O STA pode salvar imagens capturadas quando você solicitar.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -79,8 +79,8 @@ public sealed class GeminiExtratorDeItem : IExtratorComMetricas
             - "nome": nome exato/limpo do lugar, estabelecimento ou item. NÃO crie um item extra apenas porque uma cidade, bairro ou região foi citada no texto.
             - "categoria": categoria principal escolhida. Use estritamente um destes valores: "Comida", "Experiencia", "Hospedagem", "PontoDeInteresse", "Compras".
             - "categoriaAlternativa": se houver dúvida real entre duas categorias (ex.: "Compras" vs "Experiencia"), informe a segunda categoria candidata aqui; caso contrário, null.
-            - "requerRevisao": true se houver ambiguidade de categoria, nome incerto/descritivo ou contexto que mereça conferência manual pelo usuário; caso contrário, false.
-            - "motivoRevisao": explicação curta em português do motivo da revisão (ex.: "Pode ser loja ou experiência temática" ou "Nome inferido de trecho descritivo"); se requerRevisao for false, retorne null.
+            - "requerRevisao": true somente se houver uma dúvida concreta que a pessoa possa resolver conferindo ou editando o item (por exemplo, escolher entre dois locais plausíveis ou corrigir um nome ilegível). Falta de preço, endereço ou outro dado opcional não exige revisão; retorne false nesses casos.
+            - "motivoRevisao": quando requerRevisao for true, explique qual dado está ambíguo e qual decisão/edição é necessária. Se não houver ação útil para a pessoa, retorne null e requerRevisao false.
             - "endereco": endereço, bairro ou cidade se estiver visível ou claramente inferível no contexto da imagem (ex.: "Osaka, Japão"). Se não houver base segura, retorne null. NÃO invente rua ou número.
             - "valorEstimado": número decimal se houver preço/valor explícito acompanhado de moeda, senão null.
             - "moeda": código ISO de 3 letras (ex.: "BRL", "USD", "JPY", "EUR") se houver moeda explícita junto ao valor, senão null.

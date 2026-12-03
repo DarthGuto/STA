@@ -18,9 +18,41 @@ public sealed class WorkerExtracaoPrints(
     {
         logger.LogInformation("Worker de análise de imagens iniciado.");
 
+        await ReenfileirarJobsPendentesAsync(stoppingToken);
+
         await foreach (var comando in fila.LerTodosAsync(stoppingToken))
         {
             await ProcessarJobAsync(comando, stoppingToken);
+        }
+    }
+
+    private async Task ReenfileirarJobsPendentesAsync(CancellationToken ct)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<StaDbContext>();
+        var pendentes = await db.JobsAnaliseImagem
+            .AsNoTracking()
+            .Where(job => job.Status == StatusJobExtracao.Pendente)
+            .OrderBy(job => job.CriadoEm)
+            .Select(job => new ComandoExtracaoPrint(
+                job.Id,
+                job.LoteAnaliseImagemId,
+                Guid.Empty,
+                job.NomeArquivoOriginal,
+                job.CaminhoArquivoTemporario ?? string.Empty,
+                job.MimeType))
+            .ToListAsync(ct);
+
+        foreach (var comando in pendentes)
+        {
+            await fila.EnfileirarAsync(comando, ct);
+        }
+
+        if (pendentes.Count > 0)
+        {
+            logger.LogInformation(
+                "{Quantidade} jobs pendentes foram recuperados do banco e reenfileirados.",
+                pendentes.Count);
         }
     }
 
@@ -47,6 +79,15 @@ public sealed class WorkerExtracaoPrints(
                 "Job de análise {JobId} do lote {LoteId} não encontrado.",
                 comando.JobId,
                 comando.LoteId);
+            return;
+        }
+
+        if (job.Status != StatusJobExtracao.Pendente)
+        {
+            logger.LogDebug(
+                "Job de análise {JobId} ignorado porque já está no estado {Status}.",
+                job.Id,
+                job.Status);
             return;
         }
 
@@ -161,7 +202,9 @@ public sealed class WorkerExtracaoPrints(
                 var motivoRevisao = LimparTexto(extraido.MotivoRevisao);
                 if (precisaRevisao && motivoRevisao is null)
                 {
-                    motivoRevisao = "Confira os dados identificados antes de usar este item.";
+                    motivoRevisao = string.IsNullOrWhiteSpace(extraido.Nome)
+                        ? "O nome não ficou legível; edite o nome ou tente novamente com uma imagem mais nítida."
+                        : "Confira o nome e a categoria identificados na imagem antes de guardar o item.";
                 }
 
                 var duplicataExistente = itensExistentes.FirstOrDefault(item =>

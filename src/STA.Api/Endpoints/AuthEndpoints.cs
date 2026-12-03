@@ -1,11 +1,13 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using STA.Api.Services;
 using STA.Domain.Entities;
 using STA.Infrastructure.Persistence;
 
@@ -132,6 +134,88 @@ public static class AuthEndpoints
             return GerarRespostaToken(ConstruirClaimsUsuario(usuario), config);
         });
 
+        group.MapPost("/password-reset/request", async (
+            PasswordResetRequest request,
+            StaDbContext db,
+            IEmailRedefinicaoSenhaSender emailSender,
+            IConfiguration config,
+            CancellationToken ct) =>
+        {
+            const string mensagem = "Se houver uma conta com esse e-mail, enviaremos um código de redefinição.";
+            var email = NormalizarEmail(request.Email);
+            if (email.Length > 256 || !email.Contains('@'))
+                return Results.Accepted(value: new { mensagem });
+
+            var usuario = await db.Usuarios.FirstOrDefaultAsync(u => u.Email == email, ct);
+            if (usuario is null)
+                return Results.Accepted(value: new { mensagem });
+
+            var segredoHash = config["Email:ResetCodePepper"];
+            if (string.IsNullOrWhiteSpace(segredoHash) || segredoHash.Length < 32)
+                return Results.Accepted(value: new { mensagem });
+
+            var codigo = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+            usuario.HashCodigoRedefinicaoSenha = HashCodigo(email, codigo, segredoHash);
+            usuario.ExpiraCodigoRedefinicaoSenhaEm = DateTimeOffset.UtcNow.AddMinutes(20);
+            usuario.TentativasCodigoRedefinicaoSenha = 0;
+            await db.SaveChangesAsync(ct);
+
+            if (!await emailSender.EnviarCodigoAsync(email, codigo, ct))
+            {
+                usuario.HashCodigoRedefinicaoSenha = null;
+                usuario.ExpiraCodigoRedefinicaoSenhaEm = null;
+                usuario.TentativasCodigoRedefinicaoSenha = 0;
+                await db.SaveChangesAsync(ct);
+            }
+
+            return Results.Accepted(value: new { mensagem });
+        });
+
+        group.MapPost("/password-reset/complete", async (
+            PasswordResetCompleteRequest request,
+            StaDbContext db,
+            IConfiguration config,
+            CancellationToken ct) =>
+        {
+            var email = NormalizarEmail(request.Email);
+            var codigo = request.Codigo?.Trim() ?? string.Empty;
+            var novaSenha = request.NovaSenha ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(email) || codigo.Length != 6 || novaSenha.Length < 6)
+                return Results.BadRequest(new { mensagem = "Código ou nova senha inválidos." });
+
+            var segredoHash = config["Email:ResetCodePepper"];
+            if (string.IsNullOrWhiteSpace(segredoHash) || segredoHash.Length < 32)
+                return Results.BadRequest(new { mensagem = "Código inválido ou expirado." });
+
+            var usuario = await db.Usuarios.FirstOrDefaultAsync(u => u.Email == email, ct);
+            if (usuario?.HashCodigoRedefinicaoSenha is null ||
+                usuario.ExpiraCodigoRedefinicaoSenhaEm is null ||
+                usuario.ExpiraCodigoRedefinicaoSenhaEm <= DateTimeOffset.UtcNow ||
+                usuario.TentativasCodigoRedefinicaoSenha >= 5)
+                return Results.BadRequest(new { mensagem = "Código inválido ou expirado." });
+
+            var informado = Convert.FromHexString(HashCodigo(email, codigo, segredoHash));
+            var armazenado = Convert.FromHexString(usuario.HashCodigoRedefinicaoSenha);
+            if (!CryptographicOperations.FixedTimeEquals(informado, armazenado))
+            {
+                usuario.TentativasCodigoRedefinicaoSenha++;
+                if (usuario.TentativasCodigoRedefinicaoSenha >= 5)
+                {
+                    usuario.HashCodigoRedefinicaoSenha = null;
+                    usuario.ExpiraCodigoRedefinicaoSenhaEm = null;
+                }
+                await db.SaveChangesAsync(ct);
+                return Results.BadRequest(new { mensagem = "Código inválido ou expirado." });
+            }
+
+            usuario.SenhaHash = passwordHasher.HashPassword(usuario, novaSenha);
+            usuario.HashCodigoRedefinicaoSenha = null;
+            usuario.ExpiraCodigoRedefinicaoSenhaEm = null;
+            usuario.TentativasCodigoRedefinicaoSenha = 0;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { mensagem = "Senha redefinida. Entre com a nova senha." });
+        });
+
         // Login com Google (valida IdToken e cria/vincula usuário)
         group.MapPost("/google", async (
             GoogleLoginRequest request,
@@ -226,6 +310,11 @@ public static class AuthEndpoints
     private static string NormalizarEmail(string? email) =>
         string.IsNullOrWhiteSpace(email) ? string.Empty : email.Trim().ToLowerInvariant();
 
+    private static string HashCodigo(string email, string codigo, string segredo) =>
+        Convert.ToHexString(HMACSHA256.HashData(
+            Encoding.UTF8.GetBytes(segredo),
+            Encoding.UTF8.GetBytes($"{email}:{codigo}")));
+
     private static List<Claim> ConstruirClaimsUsuario(Usuario usuario) =>
     [
         new(JwtRegisteredClaimNames.Sub, usuario.Id.ToString()),
@@ -303,6 +392,8 @@ public sealed record RegistrarRequest(string Email, string Senha, string? Nome);
 public sealed record LoginRequest(string Email, string Senha);
 
 public sealed record GoogleLoginRequest(string IdToken);
+public sealed record PasswordResetRequest(string Email);
+public sealed record PasswordResetCompleteRequest(string Email, string Codigo, string NovaSenha);
 
 public sealed record TokenResponse(
     string AccessToken,

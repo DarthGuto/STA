@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:frontend/services/auth_service.dart';
+import 'package:frontend/services/sta_api_config.dart';
 import 'package:http/http.dart' as http;
 
 class EstadoAppSyncService {
@@ -10,26 +11,12 @@ class EstadoAppSyncService {
 
   static final instance = EstadoAppSyncService._();
 
-  static const String _apiBaseUrlDefine = String.fromEnvironment(
-    'STA_API_BASE_URL',
-    defaultValue: '',
-  );
-
   Future<void> _filaDeGravacao = Future<void>.value();
 
   Uri get _uri => Uri.parse('${_resolverBaseUrl()}/api/estado-app/');
 
   String _resolverBaseUrl() {
-    final definida = _apiBaseUrlDefine.trim();
-    if (definida.isNotEmpty) {
-      return definida.replaceAll(RegExp(r'/+$'), '');
-    }
-
-    final hostBruto = Uri.base.host.trim();
-    final host = hostBruto.isEmpty ? 'localhost' : hostBruto;
-    final esquema = Uri.base.scheme == 'https' ? 'https' : 'http';
-    final porta = host == 'localhost' || host == '127.0.0.1' ? 5265 : 8080;
-    return '$esquema://$host:$porta';
+    return StaApiConfig.resolverBaseUrl();
   }
 
   Map<String, String> _headers([String? tokenOverride]) {
@@ -97,10 +84,14 @@ class EstadoAppSyncService {
     }
   }
 
-  void salvarSemBloquearInterface(String snapshotJson) {
+  void salvarSemBloquearInterface(
+    String snapshotJson, {
+    ValueChanged<Object>? onError,
+  }) {
     unawaited(
       salvarSnapshot(snapshotJson).catchError((Object erro) {
         debugPrint('Não foi possível sincronizar os dados da conta: $erro');
+        onError?.call(erro);
       }),
     );
   }

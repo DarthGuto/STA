@@ -1,9 +1,11 @@
-import 'dart:math' as math;
-
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:frontend/widgets/animated_action_button.dart';
+import 'package:frontend/widgets/acao_localizacao.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/auth_service.dart';
+import 'package:frontend/services/configuracao_provedor_ia_service.dart';
 import 'package:frontend/services/fila_analise_capturas_service.dart';
 import 'package:frontend/state/app_state.dart';
 
@@ -15,6 +17,149 @@ class ConfiguracoesScreen extends StatefulWidget {
 }
 
 class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
+  late Future<ConfiguracaoProvedorIa> _configuracaoIa;
+
+  @override
+  void initState() {
+    super.initState();
+    _configuracaoIa = ConfiguracaoProvedorIaService.instance.carregar();
+  }
+
+  Future<void> _abrirConfiguracaoProvedorIa() async {
+    final service = ConfiguracaoProvedorIaService.instance;
+    if (!service.suportaChaveLocal) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Chave pessoal indisponível'),
+          content: const Text(
+            'Por segurança, a chave pessoal só pode ser usada no app nativo para iPhone ou Android. No navegador, as análises usam o serviço STA.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Fechar'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final atual = await service.carregar();
+    if (!mounted) return;
+    final modelo = TextEditingController(text: atual.modelo);
+    final chave = TextEditingController();
+    var provedor = atual.provedor;
+    var removendo = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, atualizar) => AlertDialog(
+          backgroundColor: AppColors.cardSurface,
+          title: const Text('Provedor de IA pessoal'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'A chave fica no armazenamento seguro deste aparelho. Imagens e chave vão diretamente ao provedor escolhido; a STA.Api não recebe nem salva a chave.',
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<ProvedorIaPessoal>(
+                  initialValue: provedor,
+                  decoration: const InputDecoration(labelText: 'Provedor'),
+                  items: ProvedorIaPessoal.values
+                      .map(
+                        (item) => DropdownMenuItem(
+                          value: item,
+                          child: Text(item.rotulo),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (valor) {
+                    if (valor != null) atualizar(() => provedor = valor);
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: modelo,
+                  decoration: const InputDecoration(
+                    labelText: 'ID do modelo',
+                    hintText: 'Informe um modelo habilitado na sua conta',
+                  ),
+                  autocorrect: false,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: chave,
+                  obscureText: true,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: atual.chaveConfigurada
+                        ? 'Nova chave (deixe vazio para manter a atual)'
+                        : 'Chave de API',
+                    helperText: atual.chaveConfigurada
+                        ? 'Uma chave já está salva com proteção neste aparelho.'
+                        : null,
+                  ),
+                ),
+                if (removendo) ...[
+                  const SizedBox(height: 12),
+                  const Text('A chave pessoal será removida deste aparelho.'),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            if (atual.chaveConfigurada)
+              TextButton(
+                onPressed: () => atualizar(() => removendo = !removendo),
+                child: Text(removendo ? 'Manter chave' : 'Remover chave'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (modelo.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Informe o ID do modelo.')),
+                  );
+                  return;
+                }
+                if (!atual.chaveConfigurada && chave.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Informe sua chave de API.')),
+                  );
+                  return;
+                }
+                await service.salvar(
+                  provedor: provedor,
+                  modelo: modelo.text,
+                  novaChave: chave.text,
+                  removerChave: removendo,
+                );
+                if (!dialogContext.mounted) return;
+                Navigator.pop(dialogContext);
+                if (!mounted) return;
+                setState(() {
+                  _configuracaoIa = service.carregar();
+                });
+              },
+              child: const Text('Salvar neste aparelho'),
+            ),
+          ],
+        ),
+      ),
+    );
+    modelo.dispose();
+    chave.dispose();
+  }
+
   Future<void> _confirmarSaidaDaConta() async {
     HapticFeedback.selectionClick();
 
@@ -120,6 +265,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
             final qtdStandBy = StaAppState.instance.standByCapturas.length;
             final filaCapturas = FilaAnaliseCapturasService.instance;
             final lotesAtivos = filaCapturas.lotesAtivos;
+            final lotesRevisao = filaCapturas.lotesConcluidosNaoRevisados;
             final totalImagensAtivas = lotesAtivos.fold<int>(
               0,
               (total, lote) => total + lote.totalImagens,
@@ -150,6 +296,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
             final primary = AppColors.activePrimary;
             final actionColor = AppColors.activeAction;
             final highlightColor = AppColors.activeHighlight;
+            final erroPersistencia = StaAppState.instance.erroPersistencia;
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -158,7 +305,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                   padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
                   child: Row(
                     children: [
-                      _ConfigPulseButton(
+                      AnimatedActionButton(
                         hoverZoom: 0.10,
                         pulse: 0.12,
                         onTap: () => Navigator.of(context).pop(),
@@ -198,6 +345,56 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
                     children: [
                       Text(
+                        'PRIVACIDADE DA ANÁLISE',
+                        style: TextStyle(
+                          color: primary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      FutureBuilder<ConfiguracaoProvedorIa>(
+                        future: _configuracaoIa,
+                        builder: (context, snapshot) {
+                          final config = snapshot.data;
+                          return Card(
+                            color: AppColors.cardSurface,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                              side: BorderSide(color: AppColors.borderSubtle),
+                            ),
+                            child: ListTile(
+                              leading: Icon(Icons.key_outlined, color: primary),
+                              title: const Text('Provedor de IA pessoal'),
+                              subtitle: Text(
+                                config?.chaveConfigurada == true
+                                    ? '${config!.provedor.rotulo} · chave guardada com proteção neste aparelho'
+                                    : 'Opcional · sem chave pessoal, a análise usa o serviço STA',
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: _abrirConfiguracaoProvedorIa,
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 22),
+                      if (erroPersistencia != null) ...[
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: actionColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: actionColor),
+                          ),
+                          child: Text(
+                            erroPersistencia,
+                            style: const TextStyle(color: AppColors.textDark),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      Text(
                         'BOTÃO "INCLUIR ITEM"',
                         style: TextStyle(
                           color: primary,
@@ -225,7 +422,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
 
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 12),
-                          child: _ConfigPulseButton(
+                          child: AnimatedActionButton(
                             hoverZoom: 0.02,
                             pulse: 0.03,
                             onTap: () {
@@ -325,7 +522,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
 
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 12),
-                          child: _ConfigPulseButton(
+                          child: AnimatedActionButton(
                             hoverZoom: 0.02,
                             pulse: 0.03,
                             onTap: () {
@@ -459,85 +656,99 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                       ),
                       const SizedBox(height: 12),
 
-                      ...PoliticaRedeEnvio.values.map((pol) {
-                        final selecionado = pol == politicaRede;
-                        final soWifi = pol == PoliticaRedeEnvio.apenasWifi;
+                      if (kIsWeb)
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppColors.cardSurface,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: AppColors.borderSubtle),
+                          ),
+                          child: const Text(
+                            'No navegador, o app não consegue identificar com confiança se a conexão é Wi-Fi ou celular. Os envios usam a conexão disponível.',
+                            style: TextStyle(height: 1.4),
+                          ),
+                        )
+                      else
+                        ...PoliticaRedeEnvio.values.map((pol) {
+                          final selecionado = pol == politicaRede;
+                          final soWifi = pol == PoliticaRedeEnvio.apenasWifi;
 
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _ConfigPulseButton(
-                            hoverZoom: 0.02,
-                            pulse: 0.03,
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              StaAppState.instance.definirPoliticaRedeEnvio(
-                                pol,
-                              );
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: AppColors.cardSurface,
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: selecionado
-                                      ? primary
-                                      : AppColors.borderSubtle,
-                                  width: selecionado ? 2.0 : 1.0,
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: AnimatedActionButton(
+                              hoverZoom: 0.02,
+                              pulse: 0.03,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                StaAppState.instance.definirPoliticaRedeEnvio(
+                                  pol,
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(16),
+                                decoration: BoxDecoration(
+                                  color: AppColors.cardSurface,
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: selecionado
+                                        ? primary
+                                        : AppColors.borderSubtle,
+                                    width: selecionado ? 2.0 : 1.0,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 44,
+                                      height: 44,
+                                      decoration: BoxDecoration(
+                                        color: selecionado
+                                            ? primary.withValues(alpha: 0.14)
+                                            : AppColors.backgroundCreme,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Icon(
+                                        soWifi
+                                            ? Icons.wifi_rounded
+                                            : Icons.cell_tower_rounded,
+                                        color: primary,
+                                        size: 22,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            pol.label,
+                                            style: const TextStyle(
+                                              color: AppColors.textDark,
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            pol.descricao,
+                                            style: TextStyle(
+                                              color: AppColors.textDark
+                                                  .withValues(alpha: 0.70),
+                                              fontSize: 13,
+                                              height: 1.35,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: selecionado
-                                          ? primary.withValues(alpha: 0.14)
-                                          : AppColors.backgroundCreme,
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    child: Icon(
-                                      soWifi
-                                          ? Icons.wifi_rounded
-                                          : Icons.cell_tower_rounded,
-                                      color: primary,
-                                      size: 22,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          pol.label,
-                                          style: const TextStyle(
-                                            color: AppColors.textDark,
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          pol.descricao,
-                                          style: TextStyle(
-                                            color: AppColors.textDark
-                                                .withValues(alpha: 0.70),
-                                            fontSize: 13,
-                                            height: 1.35,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
                             ),
-                          ),
-                        );
-                      }),
+                          );
+                        }),
 
                       const SizedBox(height: 12),
                       Text(
@@ -565,7 +776,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                         runSpacing: 8,
                         children: MoedaPreferida.values.map((moeda) {
                           final selecionada = moeda == moedaAtual;
-                          return _ConfigPulseButton(
+                          return AnimatedActionButton(
                             hoverZoom: 0.04,
                             pulse: 0.05,
                             onTap: () {
@@ -624,7 +835,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                       ),
                       const SizedBox(height: 12),
 
-                      _ConfigPulseButton(
+                      AnimatedActionButton(
                         hoverZoom: 0.015,
                         pulse: 0.025,
                         onTap: () {
@@ -727,7 +938,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                       ),
                       const SizedBox(height: 12),
 
-                      _ConfigPulseButton(
+                      AnimatedActionButton(
                         hoverZoom: 0.02,
                         pulse: 0.03,
                         onTap: _abrirApagarRoteiros,
@@ -792,7 +1003,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
 
                       const SizedBox(height: 12),
 
-                      _ConfigPulseButton(
+                      AnimatedActionButton(
                         hoverZoom: 0.02,
                         pulse: 0.03,
                         onTap: _abrirApagarItens,
@@ -879,8 +1090,8 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                     lotesAtivos.isNotEmpty
                                         ? 'Imagens em análise'
                                         : itensRequerendoRevisao > 0
-                                        ? '$itensRequerendoRevisao ${itensRequerendoRevisao == 1 ? 'item requer' : 'itens requerem'} revisão.'
-                                        : 'Nenhum item requer revisão no momento.',
+                                        ? '$itensRequerendoRevisao ${itensRequerendoRevisao == 1 ? 'item foi sinalizado' : 'itens foram sinalizados'} pela IA para revisão.'
+                                        : 'Nenhum item foi sinalizado pela IA.',
                                     style: const TextStyle(
                                       color: AppColors.textDark,
                                       fontSize: 13.5,
@@ -902,7 +1113,59 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
+                              if (filaCapturas.redeMovelSemWifiDisponivel &&
+                                  politicaRede == PoliticaRedeEnvio.apenasWifi)
+                                for (final lote in lotesAtivos.where(
+                                  (lote) =>
+                                      lote.status ==
+                                      StatusLoteCapturas.aguardandoRede,
+                                ))
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: TextButton.icon(
+                                      onPressed: () => filaCapturas
+                                          .liberarRedeMovelParaLote(lote.id),
+                                      icon: const Icon(
+                                        Icons.signal_cellular_alt,
+                                      ),
+                                      label: Text(
+                                        'Permitir dados móveis para este lote (${lote.totalImagens} ${lote.totalImagens == 1 ? 'imagem' : 'imagens'})',
+                                      ),
+                                    ),
+                                  ),
                             ],
+                            for (final lote in lotesRevisao)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Icon(
+                                    Icons.rate_review_outlined,
+                                    color: primary,
+                                  ),
+                                  title: Text(
+                                    lote.itensRequerendoRevisao > 0
+                                        ? 'Revisar resultados · ${lote.totalImagens} ${lote.totalImagens == 1 ? 'imagem' : 'imagens'}'
+                                        : 'Organizar resultados · ${lote.totalImagens} ${lote.totalImagens == 1 ? 'imagem' : 'imagens'}',
+                                  ),
+                                  subtitle: Text(
+                                    lote.itensRequerendoRevisao > 0
+                                        ? '${lote.itensRequerendoRevisao} ${lote.itensRequerendoRevisao == 1 ? 'item foi sinalizado' : 'itens foram sinalizados'} pela IA. Confira e escolha quais guardar e em qual roteiro.'
+                                        : 'A análise terminou. Escolha quais itens guardar e em qual roteiro.',
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () async {
+                                    await Navigator.of(context).push<void>(
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            RevisarLoteCapturasScreen(
+                                              loteId: lote.id,
+                                            ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
                             if (lotesAtivos.isEmpty &&
                                 itensRequerendoRevisao == 0 &&
                                 qtdSugestoes > 0) ...[
@@ -943,8 +1206,19 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                           letterSpacing: 0.8,
                         ),
                       ),
+                      if (StaAuthService.instance.emailAtual
+                          case final email?) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          email,
+                          style: TextStyle(
+                            color: AppColors.textDark.withValues(alpha: 0.72),
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 10),
-                      _ConfigPulseButton(
+                      AnimatedActionButton(
                         hoverZoom: 0.02,
                         pulse: 0.03,
                         onTap: _confirmarSaidaDaConta,
@@ -1120,7 +1394,7 @@ class _ApagarRoteirosScreenState extends State<_ApagarRoteirosScreen> {
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
               child: Row(
                 children: [
-                  _ConfigPulseButton(
+                  AnimatedActionButton(
                     hoverZoom: 0.10,
                     pulse: 0.12,
                     onTap: () => Navigator.of(context).pop(0),
@@ -1151,7 +1425,7 @@ class _ApagarRoteirosScreenState extends State<_ApagarRoteirosScreen> {
                       ),
                     ),
                   ),
-                  _ConfigPulseButton(
+                  AnimatedActionButton(
                     hoverZoom: 0.06,
                     pulse: 0.08,
                     onTap: temSelecao
@@ -1218,7 +1492,7 @@ class _ApagarRoteirosScreenState extends State<_ApagarRoteirosScreen> {
                         return Padding(
                           key: ValueKey('rot_${roteiro.id}'),
                           padding: const EdgeInsets.only(bottom: 12),
-                          child: _ConfigPulseButton(
+                          child: AnimatedActionButton(
                             hoverZoom: 0.015,
                             pulse: 0.025,
                             onTap: () => _alternarSelecao(roteiro.id),
@@ -1437,7 +1711,7 @@ class _ApagarItensScreenState extends State<_ApagarItensScreen> {
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
               child: Row(
                 children: [
-                  _ConfigPulseButton(
+                  AnimatedActionButton(
                     hoverZoom: 0.10,
                     pulse: 0.12,
                     onTap: () => Navigator.of(context).pop(0),
@@ -1468,7 +1742,7 @@ class _ApagarItensScreenState extends State<_ApagarItensScreen> {
                       ),
                     ),
                   ),
-                  _ConfigPulseButton(
+                  AnimatedActionButton(
                     hoverZoom: 0.06,
                     pulse: 0.08,
                     onTap: temSelecao
@@ -1584,7 +1858,7 @@ class _ApagarItensScreenState extends State<_ApagarItensScreen> {
                         return Padding(
                           key: ValueKey('item_${item.id}'),
                           padding: const EdgeInsets.only(bottom: 10),
-                          child: _ConfigPulseButton(
+                          child: AnimatedActionButton(
                             hoverZoom: 0.015,
                             pulse: 0.025,
                             onTap: () => _alternarItem(item.id),
@@ -1637,12 +1911,15 @@ class _ApagarItensScreenState extends State<_ApagarItensScreen> {
                                           ),
                                         ),
                                         const SizedBox(height: 2),
-                                        Text(
-                                          '${roteiro.titulo} · ${item.bairroOuRegiao} · ${item.categoria.label}',
-                                          style: TextStyle(
-                                            color: AppColors.textDark
-                                                .withValues(alpha: 0.72),
-                                            fontSize: 12,
+                                        AcaoLocalizacao(
+                                          item: item,
+                                          child: Text(
+                                            '${roteiro.titulo} · ${item.bairroOuRegiao} · ${item.categoria.label}',
+                                            style: TextStyle(
+                                              color: AppColors.textDark
+                                                  .withValues(alpha: 0.72),
+                                              fontSize: 12,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -1681,7 +1958,7 @@ class _FiltroChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
-      child: _ConfigPulseButton(
+      child: AnimatedActionButton(
         hoverZoom: 0.04,
         pulse: 0.05,
         onTap: onTap,
@@ -1703,88 +1980,6 @@ class _FiltroChip extends StatelessWidget {
               fontWeight: FontWeight.w600,
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ConfigPulseButton extends StatefulWidget {
-  final Widget child;
-  final VoidCallback onTap;
-  final double hoverZoom;
-  final double pulse;
-
-  const _ConfigPulseButton({
-    required this.child,
-    required this.onTap,
-    this.hoverZoom = 0.06,
-    this.pulse = 0.07,
-  });
-
-  @override
-  State<_ConfigPulseButton> createState() => _ConfigPulseButtonState();
-}
-
-class _ConfigPulseButtonState extends State<_ConfigPulseButton>
-    with TickerProviderStateMixin {
-  late final AnimationController _hover;
-  late final AnimationController _down;
-  late final AnimationController _pulse;
-
-  @override
-  void initState() {
-    super.initState();
-    _hover = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 160),
-      reverseDuration: const Duration(milliseconds: 220),
-    );
-    _down = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 90),
-      reverseDuration: const Duration(milliseconds: 180),
-    );
-    _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 420),
-    );
-  }
-
-  @override
-  void dispose() {
-    _hover.dispose();
-    _down.dispose();
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => _hover.forward(),
-      onExit: (_) => _hover.reverse(),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => _down.forward(),
-        onTapUp: (_) => _down.reverse(),
-        onTapCancel: () => _down.reverse(),
-        onTap: () {
-          _pulse.forward(from: 0.0);
-          widget.onTap();
-        },
-        child: AnimatedBuilder(
-          animation: Listenable.merge([_hover, _down, _pulse]),
-          builder: (context, child) {
-            final h = Curves.easeOutCubic.transform(_hover.value);
-            final d = Curves.easeOut.transform(_down.value);
-            final p = math.sin(math.pi * _pulse.value);
-            final scale =
-                1.0 + widget.hoverZoom * h - 0.04 * d + widget.pulse * p;
-            return Transform.scale(scale: scale, child: child);
-          },
-          child: widget.child,
         ),
       ),
     );

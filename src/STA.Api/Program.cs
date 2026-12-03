@@ -34,6 +34,7 @@ builder.Services
 
 builder.Services.AddAuthorization();
 builder.Services.AddHttpClient();
+builder.Services.AddSingleton<IEmailRedefinicaoSenhaSender, EmailRedefinicaoSenhaSender>();
 
 builder.Services
     .AddHttpClient<IAnalisadorImagem, AiServiceClient>((serviceProvider, client) =>
@@ -85,8 +86,7 @@ builder.Services.AddCors(options =>
 
 var connectionString = builder.Configuration.GetConnectionString("Default")
     ?? builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? Environment.GetEnvironmentVariable("ConnectionStrings__Default")
-    ?? Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
+    ?? DatabaseConnectionStringResolver.Resolve()
     ?? throw new InvalidOperationException("ConnectionStrings:Default não configurada.");
 
 builder.Services.AddDbContext<StaDbContext>(options =>

@@ -1,13 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:frontend/services/auth_service.dart';
 
 class LoginScreen extends StatefulWidget {
   final ValueChanged<StaAuthSession> onAuthenticated;
 
-  const LoginScreen({
-    super.key,
-    required this.onAuthenticated,
-  });
+  const LoginScreen({super.key, required this.onAuthenticated});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -85,8 +82,7 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       setState(() {
-        _mensagemErro =
-            'Não foi possível concluir o acesso. Tente novamente.';
+        _mensagemErro = 'Não foi possível concluir o acesso. Tente novamente.';
       });
     } finally {
       if (mounted) {
@@ -102,6 +98,135 @@ class _LoginScreenState extends State<LoginScreen> {
       _criandoConta = !_criandoConta;
       _mensagemErro = null;
     });
+  }
+
+  Future<void> _abrirRecuperacaoSenha() async {
+    final email = TextEditingController(text: _emailController.text.trim());
+    final codigo = TextEditingController();
+    final novaSenha = TextEditingController();
+    var codigoEnviado = false;
+    var processando = false;
+    String? mensagem;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, atualizarDialogo) => AlertDialog(
+          title: const Text('Recuperar senha'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: email,
+                  enabled: !processando && !codigoEnviado,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'E-mail da conta',
+                  ),
+                ),
+                if (codigoEnviado) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: codigo,
+                    enabled: !processando,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    decoration: const InputDecoration(
+                      labelText: 'Código recebido por e-mail',
+                    ),
+                  ),
+                  TextField(
+                    controller: novaSenha,
+                    enabled: !processando,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Nova senha'),
+                  ),
+                ],
+                if (mensagem != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    mensagem!,
+                    style: TextStyle(color: _corTexto.withValues(alpha: 0.75)),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: processando
+                  ? null
+                  : () => Navigator.pop(dialogContext),
+              child: const Text('Fechar'),
+            ),
+            FilledButton(
+              onPressed: processando
+                  ? null
+                  : () async {
+                      atualizarDialogo(() {
+                        processando = true;
+                        mensagem = null;
+                      });
+                      try {
+                        if (!codigoEnviado) {
+                          await StaAuthService.instance
+                              .solicitarCodigoRedefinicaoSenha(email.text);
+                          atualizarDialogo(() {
+                            codigoEnviado = true;
+                            mensagem = 'Se a conta existir, o código chegará por e-mail. Ele expira em 20 minutos.';
+                          });
+                        } else {
+                          await StaAuthService.instance.redefinirSenha(
+                            email: email.text,
+                            codigo: codigo.text,
+                            novaSenha: novaSenha.text,
+                          );
+                          if (dialogContext.mounted)
+                            Navigator.pop(dialogContext);
+                          if (mounted) {
+                            setState(() => _mensagemErro = null);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Senha redefinida. Entre com sua nova senha.',
+                                ),
+                              ),
+                            );
+                          }
+                        }
+                      } on StaAuthException catch (erro) {
+                        if (dialogContext.mounted) {
+                          atualizarDialogo(() => mensagem = erro.message);
+                        }
+                      } catch (_) {
+                        if (dialogContext.mounted) {
+                          atualizarDialogo(
+                            () => mensagem =
+                                'Não foi possível concluir. Tente novamente.',
+                          );
+                        }
+                      } finally {
+                        if (dialogContext.mounted) {
+                          atualizarDialogo(() => processando = false);
+                        }
+                      }
+                    },
+              child: processando
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(codigoEnviado ? 'Redefinir senha' : 'Enviar código'),
+            ),
+          ],
+        ),
+      ),
+    );
+    email.dispose();
+    codigo.dispose();
+    novaSenha.dispose();
   }
 
   @override
@@ -251,6 +376,16 @@ class _LoginScreenState extends State<LoginScreen> {
                           return null;
                         },
                       ),
+                      if (!_criandoConta)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: _processando
+                                ? null
+                                : _abrirRecuperacaoSenha,
+                            child: const Text('Esqueci minha senha'),
+                          ),
+                        ),
                       if (_criandoConta) ...[
                         const SizedBox(height: 16),
                         TextFormField(
@@ -292,8 +427,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       SizedBox(
                         height: 54,
                         child: FilledButton(
-                          onPressed:
-                              _processando ? null : _enviarFormulario,
+                          onPressed: _processando ? null : _enviarFormulario,
                           style: FilledButton.styleFrom(
                             backgroundColor: _corPrincipal,
                             foregroundColor: Colors.white,
@@ -364,10 +498,7 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(
-          color: _corPrincipal,
-          width: 1.8,
-        ),
+        borderSide: const BorderSide(color: _corPrincipal, width: 1.8),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
@@ -375,10 +506,7 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(
-          color: Color(0xFFB3261E),
-          width: 1.8,
-        ),
+        borderSide: const BorderSide(color: Color(0xFFB3261E), width: 1.8),
       ),
     );
   }

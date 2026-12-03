@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:frontend/services/sta_api_config.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,10 +10,7 @@ class StaAuthSession {
   final String accessToken;
   final DateTime expiresAt;
 
-  const StaAuthSession({
-    required this.accessToken,
-    required this.expiresAt,
-  });
+  const StaAuthSession({required this.accessToken, required this.expiresAt});
 }
 
 class StaAuthException implements Exception {
@@ -29,21 +27,14 @@ class StaAuthService extends ChangeNotifier {
 
   static final StaAuthService instance = StaAuthService._();
 
-  /// Defina a URL da API ao iniciar o Flutter:
-  /// --dart-define=STA_API_BASE_URL=http://localhost:5265
-  static const String _staApiBaseUrlDefine = String.fromEnvironment(
-    'STA_API_BASE_URL',
-    defaultValue: '',
-  );
-
   static const String _chaveEmailsLembrados = 'sta_login_emails_v1';
   static const int _maximoEmailsLembrados = 8;
 
-  static final SharedPreferencesAsync _preferencias =
-      SharedPreferencesAsync();
+  static final SharedPreferencesAsync _preferencias = SharedPreferencesAsync();
 
   String? _accessToken;
   DateTime? _expiresAt;
+  String? _emailAtual;
   Timer? _timerExpiracao;
 
   String? get accessToken {
@@ -66,6 +57,7 @@ class StaAuthService extends ChangeNotifier {
   }
 
   bool get estaAutenticado => accessToken != null;
+  String? get emailAtual => estaAutenticado ? _emailAtual : null;
 
   Future<List<String>> lerEmailsLembrados() async {
     try {
@@ -99,10 +91,7 @@ class StaAuthService extends ChangeNotifier {
         (emailSalvo) => _normalizarEmail(emailSalvo) == emailNormalizado,
       );
 
-    await _preferencias.setStringList(
-      _chaveEmailsLembrados,
-      emails,
-    );
+    await _preferencias.setStringList(_chaveEmailsLembrados, emails);
   }
 
   Future<void> limparEmailsLembrados() async {
@@ -115,10 +104,7 @@ class StaAuthService extends ChangeNotifier {
   }) {
     return _autenticar(
       caminho: '/api/auth/login',
-      dados: {
-        'email': _normalizarEmail(email),
-        'senha': senha,
-      },
+      dados: {'email': _normalizarEmail(email), 'senha': senha},
     );
   }
 
@@ -137,11 +123,30 @@ class StaAuthService extends ChangeNotifier {
     );
   }
 
+  Future<void> solicitarCodigoRedefinicaoSenha(String email) async {
+    await _postSemSessao('/api/auth/password-reset/request', {
+      'email': _normalizarEmail(email),
+    });
+  }
+
+  Future<void> redefinirSenha({
+    required String email,
+    required String codigo,
+    required String novaSenha,
+  }) async {
+    await _postSemSessao('/api/auth/password-reset/complete', {
+      'email': _normalizarEmail(email),
+      'codigo': codigo.trim(),
+      'novaSenha': novaSenha,
+    });
+  }
+
   void limparSessao() {
     _timerExpiracao?.cancel();
     _timerExpiracao = null;
     _accessToken = null;
     _expiresAt = null;
+    _emailAtual = null;
     notifyListeners();
   }
 
@@ -163,7 +168,7 @@ class StaAuthService extends ChangeNotifier {
             },
             body: jsonEncode(dados),
           )
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 90));
     } on TimeoutException {
       throw const StaAuthException(
         'A conexão com a STA.Api demorou demais. Tente novamente.',
@@ -180,8 +185,7 @@ class StaAuthService extends ChangeNotifier {
       throw StaAuthException(_mensagemErro(respostaJson, resposta.statusCode));
     }
 
-    final token = (respostaJson['accessToken'] ??
-            respostaJson['AccessToken'])
+    final token = (respostaJson['accessToken'] ?? respostaJson['AccessToken'])
         ?.toString()
         .trim();
 
@@ -198,18 +202,50 @@ class StaAuthService extends ChangeNotifier {
       );
     }
 
-    final sessao = StaAuthSession(
-      accessToken: token,
-      expiresAt: expiracao,
-    );
+    final sessao = StaAuthSession(accessToken: token, expiresAt: expiracao);
 
     _accessToken = sessao.accessToken;
     _expiresAt = sessao.expiresAt;
+    _emailAtual = _normalizarEmail(dados['email']);
     _agendarExpiracao(sessao.expiresAt);
     await _lembrarEmail(dados['email']);
     notifyListeners();
 
     return sessao;
+  }
+
+  Future<Map<String, dynamic>> _postSemSessao(
+    String caminho,
+    Map<String, String> dados,
+  ) async {
+    final uri = Uri.parse('${_resolverBaseUrl()}$caminho');
+    late final http.Response resposta;
+    try {
+      resposta = await http
+          .post(
+            uri,
+            headers: const {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode(dados),
+          )
+          .timeout(const Duration(seconds: 90));
+    } on TimeoutException {
+      throw const StaAuthException(
+        'A conexão com a STA.Api demorou demais. Tente novamente.',
+      );
+    } on http.ClientException {
+      throw const StaAuthException(
+        'Não foi possível conectar à STA.Api. Confira o endereço e se o serviço está ativo.',
+      );
+    }
+
+    final corpo = _decodificarResposta(resposta.body);
+    if (resposta.statusCode < 200 || resposta.statusCode >= 300) {
+      throw StaAuthException(_mensagemErro(corpo, resposta.statusCode));
+    }
+    return corpo;
   }
 
   Future<void> _lembrarEmail(String? email) async {
@@ -219,8 +255,7 @@ class StaAuthService extends ChangeNotifier {
     try {
       final emails = await lerEmailsLembrados()
         ..removeWhere(
-          (emailSalvo) =>
-              _normalizarEmail(emailSalvo) == emailNormalizado,
+          (emailSalvo) => _normalizarEmail(emailSalvo) == emailNormalizado,
         );
 
       emails.insert(0, emailNormalizado);
@@ -229,17 +264,13 @@ class StaAuthService extends ChangeNotifier {
         emails.removeRange(_maximoEmailsLembrados, emails.length);
       }
 
-      await _preferencias.setStringList(
-        _chaveEmailsLembrados,
-        emails,
-      );
+      await _preferencias.setStringList(_chaveEmailsLembrados, emails);
     } catch (_) {
       debugPrint('Não foi possível guardar a sugestão local de e-mail.');
     }
   }
 
-  String _normalizarEmail(String? email) =>
-      email?.trim().toLowerCase() ?? '';
+  String _normalizarEmail(String? email) => email?.trim().toLowerCase() ?? '';
 
   void _agendarExpiracao(DateTime expiracao) {
     _timerExpiracao?.cancel();
@@ -253,19 +284,11 @@ class StaAuthService extends ChangeNotifier {
   }
 
   String _resolverBaseUrl() {
-    final definida = _staApiBaseUrlDefine.trim();
-
-    if (definida.isNotEmpty) {
-      return definida.replaceAll(RegExp(r'/+$'), '');
+    try {
+      return StaApiConfig.resolverBaseUrl();
+    } on StaApiBaseUrlException catch (error) {
+      throw StaAuthException(error.message);
     }
-
-    final hostBruto = Uri.base.host.trim();
-    final host = hostBruto.isEmpty ? 'localhost' : hostBruto;
-    final esquema = Uri.base.scheme == 'https' ? 'https' : 'http';
-    final porta =
-        host == 'localhost' || host == '127.0.0.1' ? 5265 : 8080;
-
-    return '$esquema://$host:$porta';
   }
 
   Map<String, dynamic> _decodificarResposta(String corpo) {
@@ -287,7 +310,8 @@ class StaAuthService extends ChangeNotifier {
   }
 
   String _mensagemErro(Map<String, dynamic> resposta, int statusCode) {
-    final mensagem = resposta['mensagem'] ??
+    final mensagem =
+        resposta['mensagem'] ??
         resposta['Mensagem'] ??
         resposta['detail'] ??
         resposta['Detail'];

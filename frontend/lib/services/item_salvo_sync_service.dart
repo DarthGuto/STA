@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:frontend/main.dart';
 import 'package:frontend/services/auth_service.dart';
+import 'package:frontend/services/sta_api_config.dart';
 import 'package:frontend/services/taxa_cambio_service.dart';
 import 'package:http/http.dart' as http;
 
@@ -10,22 +11,8 @@ class ItemSalvoSyncService {
 
   static final instance = ItemSalvoSyncService._();
 
-  static const String _apiBaseUrlDefine = String.fromEnvironment(
-    'STA_API_BASE_URL',
-    defaultValue: '',
-  );
-
   String _resolverBaseUrlApi() {
-    final definida = _apiBaseUrlDefine.trim();
-    if (definida.isNotEmpty) {
-      return definida.replaceAll(RegExp(r'/+$'), '');
-    }
-
-    final hostBruto = Uri.base.host.trim();
-    final host = hostBruto.isEmpty ? 'localhost' : hostBruto;
-    final esquema = Uri.base.scheme == 'https' ? 'https' : 'http';
-    final porta = host == 'localhost' || host == '127.0.0.1' ? 5265 : 8080;
-    return '$esquema://$host:$porta';
+    return StaApiConfig.resolverBaseUrl();
   }
 
   Map<String, String> _headers() {

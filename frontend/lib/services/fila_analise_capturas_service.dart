@@ -126,8 +126,12 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
   final List<LoteCapturasEmFila> _lotes = [];
   final Queue<String> _filaIds = Queue<String>();
   final Map<String, List<ImagemParaAnaliseCaptura>> _imagensPorLote = {};
+  final Map<String, List<ImagemParaAnaliseCaptura>> _imagensOriginaisPorLote =
+      {};
+  final Map<String, List<int>> _indicesPorLote = {};
   final Map<String, int> _diasPorLote = {};
   final Map<String, Map<int, ResultadoAnaliseCaptura>> _resultadosPorLote = {};
+  final Set<String> _lotesComRedeMovelPermitida = <String>{};
   final Connectivity _connectivity = Connectivity();
   List<ConnectivityResult> _tiposConexao = const [];
   StreamSubscription<List<ConnectivityResult>>? _subscriptionConectividade;
@@ -157,6 +161,20 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
 
   bool get possuiLotesAtivos => lotesAtivos.isNotEmpty;
 
+  bool get redeWifiDisponivel =>
+      _tiposConexao.contains(ConnectivityResult.wifi);
+
+  bool get redeMovelSemWifiDisponivel =>
+      _redeInicializada &&
+      !redeWifiDisponivel &&
+      _tiposConexao.contains(ConnectivityResult.mobile);
+
+  void liberarRedeMovelParaLote(String loteId) {
+    if (!redeMovelSemWifiDisponivel || lotePorId(loteId) == null) return;
+    _lotesComRedeMovelPermitida.add(loteId);
+    _reavaliarEnvios();
+  }
+
   Future<void> _inicializarMonitoramentoRede() async {
     _subscriptionConectividade = _connectivity.onConnectivityChanged.listen(
       _atualizarConectividade,
@@ -185,18 +203,19 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
     _reavaliarEnvios();
   }
 
-  bool get _redePermiteEnvio {
+  bool _redePermiteEnvioParaLote(String loteId) {
     if (!_redeInicializada ||
         !_tiposConexao.any((tipo) => tipo != ConnectivityResult.none)) {
       return false;
     }
-    return StaAppState.instance.politicaRedeEnvio !=
-            PoliticaRedeEnvio.apenasWifi ||
-        _tiposConexao.contains(ConnectivityResult.wifi);
+    if (StaAppState.instance.politicaRedeEnvio !=
+        PoliticaRedeEnvio.apenasWifi) {
+      return true;
+    }
+    return redeWifiDisponivel || _lotesComRedeMovelPermitida.contains(loteId);
   }
 
   void _reavaliarEnvios() {
-    final permitida = _redePermiteEnvio;
     var alterou = false;
     for (final id in _filaIds) {
       final lote = lotePorId(id);
@@ -205,7 +224,7 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
           lote.status == StatusLoteCapturas.processando) {
         continue;
       }
-      final novoStatus = permitida
+      final novoStatus = _redePermiteEnvioParaLote(id)
           ? StatusLoteCapturas.aguardando
           : StatusLoteCapturas.aguardandoRede;
       if (lote.status != novoStatus) {
@@ -217,7 +236,7 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
       }
     }
     if (alterou) notifyListeners();
-    if (permitida) unawaited(_processarFila());
+    if (_filaIds.any(_redePermiteEnvioParaLote)) unawaited(_processarFila());
   }
 
   @override
@@ -272,6 +291,8 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
 
     _lotes.insert(0, lote);
     _imagensPorLote[id] = List.unmodifiable(imagens);
+    _imagensOriginaisPorLote[id] = List.unmodifiable(imagens);
+    _indicesPorLote[id] = List.generate(imagens.length, (indice) => indice);
     _diasPorLote[id] = diaPrevisto;
     _resultadosPorLote[id] = {};
     _filaIds.addLast(id);
@@ -285,7 +306,61 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
     final indice = _lotes.indexWhere((lote) => lote.id == loteId);
     if (indice < 0 || _lotes[indice].resultadosRevisados) return;
     _lotes[indice] = _lotes[indice].copyWith(resultadosRevisados: true);
+    _imagensPorLote.remove(loteId);
+    _imagensOriginaisPorLote.remove(loteId);
+    _indicesPorLote.remove(loteId);
+    _diasPorLote.remove(loteId);
     notifyListeners();
+  }
+
+  bool tentarNovamenteFalhas(String loteId) {
+    final indiceLote = _lotes.indexWhere((lote) => lote.id == loteId);
+    final lote = indiceLote < 0 ? null : _lotes[indiceLote];
+    final imagensOriginais = _imagensOriginaisPorLote[loteId];
+    final resultados = _resultadosPorLote[loteId];
+    if (lote == null || imagensOriginais == null || resultados == null) {
+      return false;
+    }
+
+    final indicesFalhos = <int>[];
+    for (var indice = 0; indice < imagensOriginais.length; indice++) {
+      final resultado = resultados[indice];
+      if (resultado == null ||
+          (!resultado.veioDaApi &&
+              resultado.aviso?.trim().isNotEmpty == true)) {
+        indicesFalhos.add(indice);
+      }
+    }
+    if (indicesFalhos.isEmpty) return false;
+
+    for (final indice in indicesFalhos) {
+      resultados.remove(indice);
+      StaAppState.instance.removerSugestaoGlobal('ia-$loteId-$indice');
+    }
+    final imagensFalhas = indicesFalhos
+        .map((indice) => imagensOriginais[indice])
+        .toList(growable: false);
+    _imagensPorLote[loteId] = imagensFalhas;
+    _indicesPorLote[loteId] = indicesFalhos;
+    final sucessos = resultados.length;
+    _lotes[indiceLote] = lote.copyWith(
+      status: StatusLoteCapturas.aguardando,
+      resultados: _resultadosOrdenados(loteId),
+      progresso: ProgressoAnaliseImagem(
+        loteId: lote.progresso?.loteId,
+        totalImagens: lote.totalImagens,
+        pendentes: indicesFalhos.length,
+        processando: 0,
+        concluidos: sucessos,
+        falhas: 0,
+      ),
+      limparMensagemErro: true,
+      resultadosRevisados: false,
+    );
+    _filaIds.addFirst(loteId);
+    notifyListeners();
+    unawaited(_processarFila());
+    return true;
   }
 
   /// Remove da lista apenas lotes já concluídos.
@@ -294,6 +369,11 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
     if (lote == null || !lote.estaConcluido) return;
     _lotes.removeWhere((item) => item.id == loteId);
     _resultadosPorLote.remove(loteId);
+    _imagensPorLote.remove(loteId);
+    _imagensOriginaisPorLote.remove(loteId);
+    _indicesPorLote.remove(loteId);
+    _diasPorLote.remove(loteId);
+    _lotesComRedeMovelPermitida.remove(loteId);
     notifyListeners();
   }
 
@@ -302,14 +382,23 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
     _processadorAtivo = true;
 
     try {
+      var lotesBloqueadosSeguidos = 0;
       while (_filaIds.isNotEmpty) {
-        if (!_redePermiteEnvio) {
+        if (!_redeInicializada ||
+            !_tiposConexao.any((tipo) => tipo != ConnectivityResult.none)) {
           _reavaliarEnvios();
           break;
         }
         final id = _filaIds.removeFirst();
         final lote = lotePorId(id);
         if (lote == null) continue;
+        if (!_redePermiteEnvioParaLote(id)) {
+          _filaIds.addLast(id);
+          lotesBloqueadosSeguidos++;
+          if (lotesBloqueadosSeguidos >= _filaIds.length) break;
+          continue;
+        }
+        lotesBloqueadosSeguidos = 0;
 
         _atualizarLote(
           id,
@@ -327,46 +416,63 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
             aoAtualizarProgresso: (progresso) {
               final atual = lotePorId(id);
               if (atual == null || atual.estaConcluido) return;
+              final concluidosAnteriores = _resultadosPorLote[id]?.length ?? 0;
               _atualizarLote(
                 id,
                 atual.copyWith(
-                  progresso: progresso,
+                  progresso: ProgressoAnaliseImagem(
+                    loteId: progresso.loteId,
+                    totalImagens: atual.totalImagens,
+                    pendentes: progresso.pendentes,
+                    processando: progresso.processando,
+                    concluidos: concluidosAnteriores + progresso.concluidos,
+                    falhas: progresso.falhas,
+                  ),
                   status: StatusLoteCapturas.processando,
                 ),
               );
             },
             aoConcluirImagem: (indice, resultado) {
-              _receberResultado(id, indice, resultado);
+              final indices = _indicesPorLote[id] ?? const <int>[];
+              if (indice >= 0 && indice < indices.length) {
+                _receberResultado(id, indices[indice], resultado);
+              }
             },
           );
 
           // Consolida também resultados retornados por caminhos de compatibilidade
           // que não tenham emitido o callback individual.
           for (var indice = 0; indice < resultados.length; indice++) {
-            _receberResultado(id, indice, resultados[indice]);
+            final indices = _indicesPorLote[id] ?? const <int>[];
+            if (indice < indices.length) {
+              _receberResultado(id, indices[indice], resultados[indice]);
+            }
           }
 
           final loteAtual = lotePorId(id);
           if (loteAtual == null) continue;
           final resultadosOrdenados = _resultadosOrdenados(id);
-          final progressoFinal = loteAtual.progresso;
+          final concluidos = _resultadosPorLote[id]!.values
+              .where((resultado) => !_resultadoIndicaFalha(resultado))
+              .length;
+          final falhas = loteAtual.totalImagens - concluidos;
           _atualizarLote(
             id,
             loteAtual.copyWith(
               status: StatusLoteCapturas.concluido,
               resultados: resultadosOrdenados,
               progresso: ProgressoAnaliseImagem(
-                loteId: progressoFinal?.loteId,
+                loteId: loteAtual.progresso?.loteId,
                 totalImagens: loteAtual.totalImagens,
                 pendentes: 0,
                 processando: 0,
-                concluidos:
-                    progressoFinal?.concluidos ?? resultadosOrdenados.length,
-                falhas: progressoFinal?.falhas ?? 0,
+                concluidos: concluidos,
+                falhas: falhas,
               ),
               concluidoEm: DateTime.now(),
             ),
           );
+          _lotesComRedeMovelPermitida.remove(id);
         } catch (_) {
           final loteAtual = lotePorId(id);
           if (loteAtual == null) continue;
@@ -375,19 +481,38 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
             loteAtual.copyWith(
               status: StatusLoteCapturas.falha,
               resultados: _resultadosOrdenados(id),
+              progresso: ProgressoAnaliseImagem(
+                loteId: loteAtual.progresso?.loteId,
+                totalImagens: loteAtual.totalImagens,
+                pendentes: 0,
+                processando: 0,
+                concluidos:
+                    _resultadosPorLote[id]?.values
+                        .where((resultado) => !_resultadoIndicaFalha(resultado))
+                        .length ??
+                    0,
+                falhas:
+                    loteAtual.totalImagens -
+                    (_resultadosPorLote[id]?.values
+                            .where(
+                              (resultado) => !_resultadoIndicaFalha(resultado),
+                            )
+                            .length ??
+                        0),
+              ),
               mensagemErro:
                   'O lote não pôde ser analisado. Você pode tentar novamente.',
               concluidoEm: DateTime.now(),
             ),
           );
         } finally {
-          _imagensPorLote.remove(id);
-          _diasPorLote.remove(id);
+          // Mantém a referência à imagem original até o usuário revisar o lote;
+          // isso permite reenviar somente os itens que falharam.
         }
       }
     } finally {
       _processadorAtivo = false;
-      if (_filaIds.isNotEmpty && _redePermiteEnvio) {
+      if (_filaIds.any(_redePermiteEnvioParaLote)) {
         unawaited(_processarFila());
       }
     }
@@ -454,13 +579,16 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
       ],
       comentario: resultado.comentario,
     );
-    StaAppState.instance.adicionarSugestaoGlobal(itemGlobal);
+    StaAppState.instance.adicionarSugestaoRecebidaDaIa(itemGlobal);
 
     _atualizarLote(
       loteId,
       lote.copyWith(resultados: _resultadosOrdenados(loteId)),
     );
   }
+
+  bool _resultadoIndicaFalha(ResultadoAnaliseCaptura resultado) =>
+      !resultado.veioDaApi && resultado.aviso?.trim().isNotEmpty == true;
 
   List<ResultadoAnaliseCaptura> _resultadosOrdenados(String loteId) {
     final porIndice = _resultadosPorLote[loteId];

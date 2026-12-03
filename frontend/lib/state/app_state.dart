@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/estado_app_sync_service.dart';
@@ -120,11 +121,14 @@ class StaAppState extends ChangeNotifier {
   PoliticaRedeEnvio _politicaRedeEnvio = PoliticaRedeEnvio.apenasWifi;
   MoedaPreferida _moedaPreferida = MoedaPreferida.usd;
   final List<ItemRoteiro> _sugestoesGlobais = [];
+  final Set<String> _itensNovosDaIa = <String>{};
   final List<ItemRoteiro> _standByCapturas = [];
   final Map<String, Future<ItemRoteiro>> _criacaoRemotaEmAndamento = {};
   int _revisaoPersistencia = 0;
+  String? _erroPersistencia;
 
   List<RoteiroModel> get roteiros => _roteiros;
+  String? get erroPersistencia => _erroPersistencia;
   ModoInclusaoPadrao get modoInclusaoPadrao => _modoInclusaoPadrao;
   PerfilResolucaoCamera get perfilResolucaoCamera => _perfilResolucaoCamera;
   PoliticaRedeEnvio get politicaRedeEnvio => _politicaRedeEnvio;
@@ -132,6 +136,14 @@ class StaAppState extends ChangeNotifier {
   bool get exibirDiaComData => _exibirDiaComData;
   List<ItemRoteiro> get sugestoesGlobais =>
       List.unmodifiable(_sugestoesGlobais);
+
+  bool itemFoiRecebidoDaIaENaoAberto(String itemId) =>
+      _itensNovosDaIa.contains(itemId);
+
+  void marcarItemDaIaComoAberto(String itemId) {
+    if (_itensNovosDaIa.remove(itemId)) notifyListeners();
+  }
+
   List<ItemRoteiro> get standByCapturas => List.unmodifiable(_standByCapturas);
 
   /// Biblioteca pessoal completa, sem duplicar itens que também aparecem em
@@ -259,6 +271,7 @@ class StaAppState extends ChangeNotifier {
     return {
       'id': r.id,
       'titulo': r.titulo,
+      'destino': r.destino,
       'dias': r.dias,
       'isFavorito': r.isFavorito,
       'statusTag': r.statusTag,
@@ -289,6 +302,7 @@ class StaAppState extends ChangeNotifier {
     return RoteiroModel(
       id: (json['id'] ?? '').toString(),
       titulo: (json['titulo'] ?? 'Roteiro').toString(),
+      destino: (json['destino'] ?? '').toString(),
       dias: (json['dias'] as num?)?.toInt() ?? 1,
       isFavorito: json['isFavorito'] == true,
       statusTag: (json['statusTag'] ?? 'Roteiro em planejamento').toString(),
@@ -867,14 +881,20 @@ class StaAppState extends ChangeNotifier {
   void _salvarEstadoPersistido() {
     final chave = _chavePersistenciaAtual;
     if (chave == null) return;
+    _erroPersistencia = null;
 
     try {
       final snapshot = exportarSnapshotJson();
       _gravarSnapshotLocal(snapshot, chave: chave);
       _revisaoPersistencia++;
-      EstadoAppSyncService.instance.salvarSemBloquearInterface(snapshot);
+      EstadoAppSyncService.instance.salvarSemBloquearInterface(
+        snapshot,
+        onError: _registrarErroPersistencia,
+      );
       _garantirCotacoes();
-    } catch (_) {}
+    } catch (erro) {
+      _registrarErroPersistencia(erro);
+    }
   }
 
   void _notificarCotacoesAtualizadas() => notifyListeners();
@@ -893,9 +913,15 @@ class StaAppState extends ChangeNotifier {
     if (chaveFinal == null) return;
     unawaited(
       gravarPersistenciaLocal(chaveFinal, snapshot).catchError((Object erro) {
-        debugPrint('Não foi possível guardar o estado local da conta: $erro');
+        _registrarErroPersistencia(erro);
       }),
     );
+  }
+
+  void _registrarErroPersistencia(Object erro) {
+    debugPrint('Não foi possível salvar os dados da conta: $erro');
+    _erroPersistencia = 'Não foi possível salvar algumas alterações neste dispositivo. Confira o espaço e as permissões de armazenamento.';
+    notifyListeners();
   }
 
   void persistirAgora() {
@@ -919,6 +945,302 @@ class StaAppState extends ChangeNotifier {
     _salvarEstadoPersistido();
     notifyListeners();
   }
+
+  void definirDestinoRoteiro(String roteiroId, String destino) {
+    final roteiro = _roteiros.where((item) => item.id == roteiroId).firstOrNull;
+    if (roteiro == null || roteiro.destino == destino.trim()) return;
+    roteiro.atualizarDestino(destino);
+    _salvarEstadoPersistido();
+    notifyListeners();
+  }
+
+  ({int prioritarios, int complementares, int foraDaCapacidade})
+  autoArrangeRoteiro(String roteiroId, {int minutosDisponiveisPorDia = 480}) {
+    final roteiro = _roteiros.where((item) => item.id == roteiroId).firstOrNull;
+    if (roteiro == null || roteiro.destino.trim().isEmpty) {
+      return (prioritarios: 0, complementares: 0, foraDaCapacidade: 0);
+    }
+
+    final existentes = roteiro.itens.map((item) => item.id).toSet();
+    final candidatos = itensSalvos
+        .where(
+          (item) =>
+              !existentes.contains(item.id) &&
+              _itemCompativelComDestino(item, roteiro.destino),
+        )
+        .toList(growable: false);
+    final prioritarios = candidatos
+        .where((item) => item.certeza || item.status == 'Imprescindível')
+        .toList(growable: false);
+    final complementares = candidatos
+        .where((item) => !item.certeza && item.status != 'Imprescindível')
+        .toList(growable: false);
+
+    final totalDias = roteiro.dias.clamp(1, 365).toInt();
+    final cargaPorDia = <int, int>{
+      for (var dia = 1; dia <= totalDias; dia++) dia: 0,
+    };
+    final categoriasPorDia = <int, Map<CategoriaItem, int>>{
+      for (var dia = 1; dia <= totalDias; dia++) dia: {},
+    };
+    final ocupacoesPorDia = <int, List<(int inicio, int fim)>>{
+      for (var dia = 1; dia <= totalDias; dia++) dia: [],
+    };
+    int? minutosDaHora(String valor) {
+      final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(valor.trim());
+      if (match == null) return null;
+      return int.parse(match.group(1)!) * 60 + int.parse(match.group(2)!);
+    }
+
+    String formatarHora(int minutos) =>
+        '${(minutos ~/ 60).toString().padLeft(2, '0')}:${(minutos % 60).toString().padLeft(2, '0')}';
+
+    for (final item in roteiro.itens) {
+      final dia = item.diaPrevisto.clamp(1, totalDias).toInt();
+      final contagem = categoriasPorDia[dia]!;
+      contagem[item.categoria] = (contagem[item.categoria] ?? 0) + 1;
+      final duracaoExistente = item.horarioInicio == 'Dia inteiro'
+          ? minutosDisponiveisPorDia
+          : (item.duracaoMinutos ?? 60);
+      cargaPorDia[dia] = cargaPorDia[dia]! + duracaoExistente;
+      if (item.horarioInicio == 'Dia inteiro') {
+        ocupacoesPorDia[dia]!.add((540, 540 + minutosDisponiveisPorDia));
+      } else if (minutosDaHora(item.horarioInicio) case final inicio?) {
+        ocupacoesPorDia[dia]!.add((inicio, inicio + duracaoExistente));
+      }
+    }
+
+    final dataInicio = dataInicioDoRoteiro(roteiroId);
+    int duracao(ItemRoteiro item) => item.horarioInicio == 'Dia inteiro'
+        ? minutosDisponiveisPorDia
+        : (item.duracaoMinutos ?? 60).clamp(15, 480).toInt();
+
+    int? encontrarHorarioLivre(int dia, int duracaoMinutos) {
+      for (
+        var inicio = 540;
+        inicio + duracaoMinutos <= 540 + minutosDisponiveisPorDia;
+        inicio += 15
+      ) {
+        final fim = inicio + duracaoMinutos;
+        final conflita = ocupacoesPorDia[dia]!.any(
+          (ocupacao) => inicio < ocupacao.$2 && fim > ocupacao.$1,
+        );
+        if (!conflita) return inicio;
+      }
+      return null;
+    }
+
+    void registrarOcupacao(int dia, int inicio, int duracaoMinutos) {
+      ocupacoesPorDia[dia]!.add((inicio, inicio + duracaoMinutos));
+      cargaPorDia[dia] = cargaPorDia[dia]! + duracaoMinutos;
+    }
+
+    int diaDaData(DateTime data) {
+      final inicio = DateTime(
+        dataInicio!.year,
+        dataInicio.month,
+        dataInicio.day,
+      );
+      final valor = DateTime(data.year, data.month, data.day);
+      return valor.difference(inicio).inDays + 1;
+    }
+
+    List<int> diasPermitidos(ItemRoteiro item) {
+      if (item.tipoAgendamento == TipoAgendamentoItem.dataFixa &&
+          item.dataFixa != null &&
+          dataInicio != null) {
+        final dia = diaDaData(item.dataFixa!);
+        if (dia >= 1 && dia <= totalDias) return [dia];
+        return const [];
+      }
+      var inicio = 1;
+      var fim = totalDias;
+      if (dataInicio != null &&
+          item.tipoAgendamento == TipoAgendamentoItem.janelaValidade) {
+        if (item.validoDe != null) {
+          inicio = math.max(1, diaDaData(item.validoDe!));
+        }
+        if (item.validoAte != null) {
+          fim = math.min(totalDias, diaDaData(item.validoAte!));
+        }
+      }
+      if (inicio > fim) return const [];
+      return List.generate(fim - inicio + 1, (index) => inicio + index);
+    }
+
+    int? escolherDia(ItemRoteiro item, {required bool exigirEspaco}) {
+      final permitidos = diasPermitidos(item);
+      if (permitidos.isEmpty) return null;
+      final preferido = item.diaPrevisto;
+      final ordenados = [...permitidos]
+        ..sort((a, b) {
+          final preferenciaA = a == preferido ? 0 : 1;
+          final preferenciaB = b == preferido ? 0 : 1;
+          if (preferenciaA != preferenciaB) {
+            return preferenciaA.compareTo(preferenciaB);
+          }
+          final carga = cargaPorDia[a]!.compareTo(cargaPorDia[b]!);
+          return carga != 0 ? carga : a.compareTo(b);
+        });
+      for (final dia in ordenados) {
+        if (!exigirEspaco ||
+            cargaPorDia[dia]! + duracao(item) <= minutosDisponiveisPorDia) {
+          return dia;
+        }
+      }
+      return null;
+    }
+
+    bool conflita(int dia, int inicio, int fim) => ocupacoesPorDia[dia]!.any(
+      (ocupacao) => inicio < ocupacao.$2 && fim > ocupacao.$1,
+    );
+
+    int? horarioFixo(ItemRoteiro item) =>
+        item.tipoAgendamento == TipoAgendamentoItem.dataFixa
+        ? minutosDaHora(item.horarioInicio)
+        : null;
+
+    var foraDaCapacidade = 0;
+    var adicionadosPrioritarios = 0;
+    var adicionadosComplementares = 0;
+    for (final item in prioritarios) {
+      final diaEscolhido = escolherDia(item, exigirEspaco: false);
+      final dia = diaEscolhido ?? item.diaPrevisto.clamp(1, totalDias).toInt();
+      final duracaoItem = duracao(item);
+      final diaInteiro = item.horarioInicio == 'Dia inteiro';
+      final inicioFixo = horarioFixo(item);
+      final horarioInformado = diaInteiro
+          ? 540
+          : inicioFixo != null
+          ? inicioFixo
+          : encontrarHorarioLivre(dia, duracaoItem);
+      final foraDaJanela = diaEscolhido == null;
+      final excedeCarga =
+          cargaPorDia[dia]! + duracaoItem > minutosDisponiveisPorDia;
+      final sobrepoe =
+          horarioInformado != null &&
+          conflita(dia, horarioInformado, horarioInformado + duracaoItem);
+      if (foraDaJanela || excedeCarga || horarioInformado == null || sobrepoe) {
+        foraDaCapacidade++;
+      }
+      roteiro.itens.add(
+        item.copyWith(
+          roteiroId: roteiroId,
+          diaPrevisto: dia,
+          horarioInicio: diaInteiro
+              ? 'Dia inteiro'
+              : horarioInformado == null
+              ? item.horarioInicio
+              : formatarHora(horarioInformado),
+        ),
+      );
+      final contagem = categoriasPorDia[dia]!;
+      contagem[item.categoria] = (contagem[item.categoria] ?? 0) + 1;
+      if (horarioInformado != null) {
+        registrarOcupacao(dia, horarioInformado, duracaoItem);
+      }
+      adicionadosPrioritarios++;
+    }
+    // Among equally feasible complementary items, prefer the category that is
+    // currently least represented on the candidate day. This spreads a day's
+    // plan across food, attractions, transport, shopping and lodging without
+    // weakening fixed-date or validity-window constraints.
+    final pendentes = [...complementares];
+    while (pendentes.isNotEmpty) {
+      ({ItemRoteiro item, int dia, int inicio, int duracao, int score})? melhor;
+      for (var indice = 0; indice < pendentes.length; indice++) {
+        final item = pendentes[indice];
+        final duracaoItem = duracao(item);
+        final diaInteiro = item.horarioInicio == 'Dia inteiro';
+        final inicioFixo = horarioFixo(item);
+        for (final dia in diasPermitidos(item)) {
+          if (cargaPorDia[dia]! + duracaoItem > minutosDisponiveisPorDia) {
+            continue;
+          }
+          final inicio = diaInteiro
+              ? 540
+              : inicioFixo ?? encontrarHorarioLivre(dia, duracaoItem);
+          if (inicio == null || conflita(dia, inicio, inicio + duracaoItem)) {
+            continue;
+          }
+          final frequencia = categoriasPorDia[dia]![item.categoria] ?? 0;
+          final preferenciaDia = dia == item.diaPrevisto ? 0 : 1;
+          final score =
+              frequencia * 100000 +
+              preferenciaDia * 10000 +
+              cargaPorDia[dia]! * 10 +
+              indice;
+          if (melhor == null || score < melhor.score) {
+            melhor = (
+              item: item,
+              dia: dia,
+              inicio: inicio,
+              duracao: duracaoItem,
+              score: score,
+            );
+          }
+        }
+      }
+      if (melhor == null) {
+        foraDaCapacidade += pendentes.length;
+        break;
+      }
+      final item = melhor.item;
+      final diaInteiro = item.horarioInicio == 'Dia inteiro';
+      roteiro.itens.add(
+        item.copyWith(
+          roteiroId: roteiroId,
+          diaPrevisto: melhor.dia,
+          horarioInicio: diaInteiro
+              ? 'Dia inteiro'
+              : formatarHora(melhor.inicio),
+        ),
+      );
+      registrarOcupacao(melhor.dia, melhor.inicio, melhor.duracao);
+      final contagem = categoriasPorDia[melhor.dia]!;
+      contagem[item.categoria] = (contagem[item.categoria] ?? 0) + 1;
+      pendentes.remove(item);
+      adicionadosComplementares++;
+    }
+
+    if (adicionadosPrioritarios + adicionadosComplementares > 0) {
+      _salvarEstadoPersistido();
+      notifyListeners();
+    }
+    return (
+      prioritarios: adicionadosPrioritarios,
+      complementares: adicionadosComplementares,
+      foraDaCapacidade: foraDaCapacidade,
+    );
+  }
+
+  bool _itemCompativelComDestino(ItemRoteiro item, String destino) {
+    final localidades = <String>[
+      item.endereco,
+      item.bairroOuRegiao,
+      item.localNome,
+      item.nome,
+    ].where((texto) => texto.trim().isNotEmpty).map(_normalizarBusca);
+    final destinoParts = destino
+        .split(RegExp(r'[,;/|]'))
+        .map(_normalizarBusca)
+        .where((parte) => parte.length >= 2)
+        .toList(growable: false);
+    if (destinoParts.isEmpty) return false;
+    return localidades.any(
+      (local) => destinoParts.any((parte) => local.contains(parte)),
+    );
+  }
+
+  String _normalizarBusca(String texto) => texto
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'[áàâãä]'), 'a')
+      .replaceAll(RegExp(r'[éèêë]'), 'e')
+      .replaceAll(RegExp(r'[íìîï]'), 'i')
+      .replaceAll(RegExp(r'[óòôõö]'), 'o')
+      .replaceAll(RegExp(r'[úùûü]'), 'u')
+      .replaceAll('ç', 'c');
 
   void alternarFavorito(String roteiroId) {
     for (final r in _roteiros) {
@@ -1089,6 +1411,11 @@ class StaAppState extends ChangeNotifier {
     _salvarEstadoPersistido();
     notifyListeners();
     unawaited(_sincronizarNovoItem(item));
+  }
+
+  void adicionarSugestaoRecebidaDaIa(ItemRoteiro item) {
+    _itensNovosDaIa.add(item.id);
+    adicionarSugestaoGlobal(item);
   }
 
   Future<void> _sincronizarNovoItem(ItemRoteiro item) async {

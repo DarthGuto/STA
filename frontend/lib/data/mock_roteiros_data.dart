@@ -1,6 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:frontend/main.dart';
-
 
 // ============================================================================
 // 7. BASE MOCKADA COM 30 ITENS COMPLETOS (6 DE CADA UMA DAS 5 CATEGORIAS)
@@ -14,6 +13,7 @@ class MockRoteirosData {
         id: 'rot-01',
         statusTag: 'Roteiro em planejamento',
         titulo: 'Tóquio e Kyoto',
+        destino: 'Tóquio, Kyoto, Japão',
         dias: 12,
         corFundo: AppColors.tealPrimary,
         corOnda1: AppColors.tealWaveLight,
@@ -27,6 +27,7 @@ class MockRoteirosData {
         id: 'rot-02',
         statusTag: 'Próxima viagem',
         titulo: 'Osaka e Nara',
+        destino: 'Osaka, Nara, Japão',
         dias: 5,
         corFundo: const Color(0xFF2B5B6C),
         corOnda1: const Color(0xFF3E778B),
@@ -34,12 +35,13 @@ class MockRoteirosData {
         corOnda3: const Color(0xFF183641),
         corSol: const Color(0xFFF49D37),
         isFavorito: false,
-        itens: itensToquioKyoto.take(14).toList(),
+        itens: _copiarItensParaRoteiro(itensToquioKyoto.take(14), 'rot-02'),
       ),
       RoteiroModel(
         id: 'rot-03',
         statusTag: 'Ideias salvas',
         titulo: 'Alpes Japoneses',
+        destino: 'Alpes Japoneses, Japão',
         dias: 7,
         corFundo: const Color(0xFF3A6B5C),
         corOnda1: const Color(0xFF4F8776),
@@ -47,10 +49,20 @@ class MockRoteirosData {
         corOnda3: const Color(0xFF214037),
         corSol: const Color(0xFFF7B538),
         isFavorito: false,
-        itens: itensToquioKyoto.take(9).toList(),
+        itens: _copiarItensParaRoteiro(itensToquioKyoto.take(9), 'rot-03'),
       ),
     ];
   }
+
+  static List<ItemRoteiro> _copiarItensParaRoteiro(
+    Iterable<ItemRoteiro> itens,
+    String roteiroId,
+  ) => itens
+      .map(
+        (item) =>
+            item.copyWith(id: '$roteiroId-${item.id}', roteiroId: roteiroId),
+      )
+      .toList(growable: false);
 
   static List<ItemRoteiro> gerar30ItensToquioKyoto() {
     return const [
@@ -81,8 +93,7 @@ class MockRoteirosData {
         avaliacao: 4.9,
         linkExterno: 'https://inari.jp/en/',
         tags: ['Templo', 'Fotografia', 'Gratuito', 'Caminhada'],
-        comentario:
-            'Chegar antes das 7h para pegar os portões vazios e boa luz na subida até o mirante Yotsutsuji.',
+        comentario: 'Chegar antes das 7h para pegar os portões vazios e boa luz na subida até o mirante Yotsutsuji.',
       ),
       ItemRoteiro(
         id: 'atr-02',
@@ -108,8 +119,7 @@ class MockRoteirosData {
         avaliacao: 4.8,
         linkExterno: 'https://teamlabplanets.dmm.com/en',
         tags: ['Arte Digital', 'Ingresso Antecipado', 'Indoor'],
-        comentario:
-            'Usar calça que dê para dobrar até o joelho por causa das salas com água. Guardar mochila nos lockers gratuitos.',
+        comentario: 'Usar calça que dê para dobrar até o joelho por causa das salas com água. Guardar mochila nos lockers gratuitos.',
       ),
       ItemRoteiro(
         id: 'atr-03',
@@ -135,8 +145,7 @@ class MockRoteirosData {
         avaliacao: 4.8,
         linkExterno: 'https://www.senso-ji.jp/english/',
         tags: ['Histórico', 'Cultura', 'Asakusa'],
-        comentario:
-            'Ficar até o anoitecer para ver o pagode de cinco andares e o portão Kaminarimon iluminados.',
+        comentario: 'Ficar até o anoitecer para ver o pagode de cinco andares e o portão Kaminarimon iluminados.',
       ),
       ItemRoteiro(
         id: 'atr-04',
@@ -162,15 +171,15 @@ class MockRoteirosData {
         avaliacao: 4.9,
         linkExterno: 'https://www.shibuya-scramble-square.com/sky/',
         tags: ['Mirante', 'Pôr do Sol', 'Skyline'],
-        comentario:
-            'Horário agendado para pegar o pôr do sol e a transição das luzes da cidade. Proibido subir com tripé ou boné solto.',
+        comentario: 'Horário agendado para pegar o pôr do sol e a transição das luzes da cidade. Proibido subir com tripé ou boné solto.',
       ),
       ItemRoteiro(
         id: 'atr-05',
         roteiroId: 'rot-01',
         categoria: CategoriaItem.atracao,
         nome: 'Pavilhão Dourado (Kinkaku-ji)',
-        subtitulo: 'Templo zen coberto em folhas de ouro sobre o lago espelhado',
+        subtitulo:
+            'Templo zen coberto em folhas de ouro sobre o lago espelhado',
         localNome: 'Kinkaku-ji',
         bairroOuRegiao: 'Kita-ku, Kyoto',
         endereco: '1 Kinkakujicho, Kita Ward, Kyoto 603-8361',
@@ -189,8 +198,7 @@ class MockRoteirosData {
         avaliacao: 4.7,
         linkExterno: 'https://www.shokoku-ji.jp/en/kinkakuji/',
         tags: ['Patrimônio UNESCO', 'Jardim Zen', 'Kyoto'],
-        comentario:
-            'Levar dinheiro trocado (500 ienes) para o ingresso que também funciona como talismã de papel.',
+        comentario: 'Levar dinheiro trocado (500 ienes) para o ingresso que também funciona como talismã de papel.',
       ),
       ItemRoteiro(
         id: 'atr-06',
@@ -216,8 +224,7 @@ class MockRoteirosData {
         avaliacao: 4.7,
         linkExterno: 'https://kyoto.travel/en/',
         tags: ['Natureza', 'Arashiyama', 'Manhã'],
-        comentario:
-            'Incluir entrada no jardim da Vila Okochi Sanso (1.000 JPY com chá matcha incluso) para fugir da multidão.',
+        comentario: 'Incluir entrada no jardim da Vila Okochi Sanso (1.000 JPY com chá matcha incluso) para fugir da multidão.',
       ),
 
       // -----------------------------------------------------------------------
@@ -247,8 +254,7 @@ class MockRoteirosData {
         avaliacao: 4.8,
         linkExterno: 'https://en.ichiran.com/',
         tags: ['Ramen', 'Jantar Rápido', 'Clássico'],
-        comentario:
-            'Pedir macarrão firme, caldo rico e ovo cozido marinado (hanjuku tamago). Máquina aceita cartão IC (Suica).',
+        comentario: 'Pedir macarrão firme, caldo rico e ovo cozido marinado (hanjuku tamago). Máquina aceita cartão IC (Suica).',
       ),
       ItemRoteiro(
         id: 'gas-02',
@@ -274,15 +280,15 @@ class MockRoteirosData {
         avaliacao: 4.7,
         linkExterno: 'https://www.tsukiji.or.jp/english/',
         tags: ['Sushi', 'Comida de Rua', 'Frutos do Mar'],
-        comentario:
-            'Fica a apenas 10 minutos de ônibus/táxi do teamLab Planets. Levar notas de 1.000 ienes para as barracas.',
+        comentario: 'Fica a apenas 10 minutos de ônibus/táxi do teamLab Planets. Levar notas de 1.000 ienes para as barracas.',
       ),
       ItemRoteiro(
         id: 'gas-03',
         roteiroId: 'rot-01',
         categoria: CategoriaItem.gastronomia,
         nome: 'Gyukatsu Motomura Shinjuku',
-        subtitulo: 'Filé empanado malpassado finalizado na pedra quente na mesa',
+        subtitulo:
+            'Filé empanado malpassado finalizado na pedra quente na mesa',
         localNome: 'Gyukatsu Motomura Minami-Shinjuku',
         bairroOuRegiao: 'Shinjuku-ku, Tóquio',
         endereco: '3-32-2 Shinjuku, Shinjuku City, Tokyo 160-0022',
@@ -301,8 +307,7 @@ class MockRoteirosData {
         avaliacao: 4.9,
         linkExterno: 'https://www.gyukatsu-motomura.com/en/',
         tags: ['Carne', 'Almoço', 'Imperdível'],
-        comentario:
-            'Ir fora do horário de pico (após 13h30) para evitar espera de mais de 1 hora na escada.',
+        comentario: 'Ir fora do horário de pico (após 13h30) para evitar espera de mais de 1 hora na escada.',
       ),
       ItemRoteiro(
         id: 'gas-04',
@@ -328,8 +333,7 @@ class MockRoteirosData {
         avaliacao: 4.6,
         linkExterno: 'https://www.kyoto-nishiki.or.jp/',
         tags: ['Kyoto', 'Degustação', 'Matcha'],
-        comentario:
-            'Lembrar da etiqueta local: comer parado em frente à barraca onde comprou, nunca caminhando pelo corredor.',
+        comentario: 'Lembrar da etiqueta local: comer parado em frente à barraca onde comprou, nunca caminhando pelo corredor.',
       ),
       ItemRoteiro(
         id: 'gas-05',
@@ -355,8 +359,7 @@ class MockRoteirosData {
         avaliacao: 4.9,
         linkExterno: 'https://kikunoi.jp/english/',
         tags: ['Kaiseki', 'Jantar Especial', 'Reserva Obrigatória'],
-        comentario:
-            'Traje esporte fino (evitar bermuda e chinelo). Menu degustação de 9 tempos.',
+        comentario: 'Traje esporte fino (evitar bermuda e chinelo). Menu degustação de 9 tempos.',
       ),
       ItemRoteiro(
         id: 'gas-06',
@@ -382,8 +385,7 @@ class MockRoteirosData {
         avaliacao: 4.6,
         linkExterno: 'https://shinjuku-omoide.com/english/',
         tags: ['Izakaya', 'Vida Noturna', 'Yakitori'],
-        comentario:
-            'Ótimo para encerrar a noite em Shinjuku; alguns balcões cobram pequena taxa de couvert (otoshi) e só aceitam dinheiro.',
+        comentario: 'Ótimo para encerrar a noite em Shinjuku; alguns balcões cobram pequena taxa de couvert (otoshi) e só aceitam dinheiro.',
       ),
 
       // -----------------------------------------------------------------------
@@ -413,8 +415,7 @@ class MockRoteirosData {
         avaliacao: 4.7,
         linkExterno: 'https://gracery.com/shinjuku/',
         tags: ['Hotel', 'Check-in', 'Base Tóquio'],
-        comentario:
-            'A 5 min da estação JR Shinjuku. Hóspedes têm acesso ao terraço da cabeça do Godzilla no 8º andar.',
+        comentario: 'A 5 min da estação JR Shinjuku. Hóspedes têm acesso ao terraço da cabeça do Godzilla no 8º andar.',
       ),
       ItemRoteiro(
         id: 'hos-02',
@@ -440,15 +441,15 @@ class MockRoteirosData {
         avaliacao: 5.0,
         linkExterno: 'https://www.global-yamato.com/en/hands-free-travel/',
         tags: ['Logística', 'Bagagem', 'Praticidade'],
-        comentario:
-            'Despachar as duas malas grandes na véspera/manhã para viajar leve de Shinkansen apenas com mochila.',
+        comentario: 'Despachar as duas malas grandes na véspera/manhã para viajar leve de Shinkansen apenas com mochila.',
       ),
       ItemRoteiro(
         id: 'hos-03',
         roteiroId: 'rot-01',
         categoria: CategoriaItem.hospedagem,
         nome: 'Cross Hotel Kyoto (Check-in Kyoto)',
-        subtitulo: 'Quarto Standard Twin — 4 noites próximo a Kawaramachi e Pontocho',
+        subtitulo:
+            'Quarto Standard Twin — 4 noites próximo a Kawaramachi e Pontocho',
         localNome: 'Cross Hotel Kyoto',
         bairroOuRegiao: 'Nakagyo-ku, Kyoto',
         endereco: '71-1 Daikokucho, Nakagyo Ward, Kyoto 604-8031',
@@ -467,8 +468,7 @@ class MockRoteirosData {
         avaliacao: 4.8,
         linkExterno: 'https://www.crosshotel.com/kyoto/en/',
         tags: ['Hotel', 'Check-in', 'Base Kyoto'],
-        comentario:
-            'Localização excelente para caminhar à noite pelo beco Pontocho e bairro de Gion.',
+        comentario: 'Localização excelente para caminhar à noite pelo beco Pontocho e bairro de Gion.',
       ),
       ItemRoteiro(
         id: 'hos-04',
@@ -494,8 +494,7 @@ class MockRoteirosData {
         avaliacao: 4.9,
         linkExterno: 'https://www.ryokan-yachiyo.com/en/',
         tags: ['Ryokan', 'Onsen', 'Cultura Japonesa'],
-        comentario:
-            'Check-in impreterivelmente antes das 17h30 para o serviço do jantar no quarto. Vestir yukata fornecido.',
+        comentario: 'Check-in impreterivelmente antes das 17h30 para o serviço do jantar no quarto. Vestir yukata fornecido.',
       ),
       ItemRoteiro(
         id: 'hos-05',
@@ -521,8 +520,7 @@ class MockRoteirosData {
         avaliacao: 4.7,
         linkExterno: 'https://www.sequencehotels.com/miyashita-park/eng/',
         tags: ['Hotel Moderno', 'Shibuya', 'Check-out Tardio'],
-        comentario:
-            'Check-out padrão às 14h00! Ideal para organizar as compras finais no último dia antes de ir para o aeroporto.',
+        comentario: 'Check-out padrão às 14h00! Ideal para organizar as compras finais no último dia antes de ir para o aeroporto.',
       ),
       ItemRoteiro(
         id: 'hos-06',
@@ -548,8 +546,7 @@ class MockRoteirosData {
         avaliacao: 4.5,
         linkExterno: 'https://www.crosshotel.com/kyoto/en/',
         tags: ['Utilidade', 'Bagagem de Mão'],
-        comentario:
-            'A máquina já dispensa sabão automaticamente. Permite viajar com metade das roupas na mala.',
+        comentario: 'A máquina já dispensa sabão automaticamente. Permite viajar com metade das roupas na mala.',
       ),
 
       // -----------------------------------------------------------------------
@@ -579,15 +576,15 @@ class MockRoteirosData {
         avaliacao: 4.8,
         linkExterno: 'https://www.limousinebus.co.jp/en/',
         tags: ['Aeroporto', 'Chegada', 'Bagagem'],
-        comentario:
-            'Muito mais confortável que o metrô na chegada com malas grandes; bagageiro assistido.',
+        comentario: 'Muito mais confortável que o metrô na chegada com malas grandes; bagageiro assistido.',
       ),
       ItemRoteiro(
         id: 'tra-02',
         roteiroId: 'rot-01',
         categoria: CategoriaItem.transporte,
         nome: 'Recarga Cartão Welcome Suica / Apple Wallet IC',
-        subtitulo: 'Passe digital integrado para metrô, trens locais e lojas konbini',
+        subtitulo:
+            'Passe digital integrado para metrô, trens locais e lojas konbini',
         localNome: 'Estação JR Shinjuku',
         bairroOuRegiao: 'Shinjuku-ku, Tóquio',
         endereco: '3-38-1 Shinjuku, Shinjuku City, Tokyo 160-0022',
@@ -606,8 +603,7 @@ class MockRoteirosData {
         avaliacao: 5.0,
         linkExterno: 'https://www.jreast.co.jp/multi/en/pass/suica.html',
         tags: ['Metrô', 'Mobilidade', 'Essencial'],
-        comentario:
-            'Configurar direto no Apple Wallet do iPhone antes do embarque para passar nas catracas sem precisar desbloquear a tela.',
+        comentario: 'Configurar direto no Apple Wallet do iPhone antes do embarque para passar nas catracas sem precisar desbloquear a tela.',
       ),
       ItemRoteiro(
         id: 'tra-03',
@@ -633,8 +629,7 @@ class MockRoteirosData {
         avaliacao: 5.0,
         linkExterno: 'https://smart-ex.jp/en/index.php',
         tags: ['Shinkansen', 'Monte Fuji', 'Trem-Bala'],
-        comentario:
-            'Comprar ekiben (marmita de trem) na estação de Tóquio 20 min antes. Olhar pela janela direita ~45 min após a partida.',
+        comentario: 'Comprar ekiben (marmita de trem) na estação de Tóquio 20 min antes. Olhar pela janela direita ~45 min após a partida.',
       ),
       ItemRoteiro(
         id: 'tra-04',
@@ -660,8 +655,7 @@ class MockRoteirosData {
         avaliacao: 4.8,
         linkExterno: 'https://www.kintetsu.co.jp/foreign/english/',
         tags: ['Bate-volta', 'Trem', 'Nara'],
-        comentario:
-            'A estação Kintetsu-Nara deixa muito mais perto do parque e do templo Todai-ji do que a estação JR Nara.',
+        comentario: 'A estação Kintetsu-Nara deixa muito mais perto do parque e do templo Todai-ji do que a estação JR Nara.',
       ),
       ItemRoteiro(
         id: 'tra-05',
@@ -687,8 +681,7 @@ class MockRoteirosData {
         avaliacao: 4.9,
         linkExterno: 'https://smart-ex.jp/en/index.php',
         tags: ['Shinkansen', 'Retorno'],
-        comentario:
-            'Descer em Shinagawa economiza 15 minutos de caminhada na baldeação da linha Yamanote rumo a Shibuya.',
+        comentario: 'Descer em Shinagawa economiza 15 minutos de caminhada na baldeação da linha Yamanote rumo a Shibuya.',
       ),
       ItemRoteiro(
         id: 'tra-06',
@@ -714,8 +707,7 @@ class MockRoteirosData {
         avaliacao: 4.7,
         linkExterno: 'https://www.haneda-tokyo-access.com/en/',
         tags: ['Aeroporto', 'Partida'],
-        comentario:
-            'Chegar com 3 horas de antecedência para despacho de bagagem e compras duty-free sem pressa.',
+        comentario: 'Chegar com 3 horas de antecedência para despacho de bagagem e compras duty-free sem pressa.',
       ),
 
       // -----------------------------------------------------------------------
@@ -726,7 +718,8 @@ class MockRoteirosData {
         roteiroId: 'rot-01',
         categoria: CategoriaItem.compras,
         nome: 'Yodobashi Camera Multimedia Akiba',
-        subtitulo: 'Mega loja de eletrônicos, áudio portátil, câmeras e relógios',
+        subtitulo:
+            'Mega loja de eletrônicos, áudio portátil, câmeras e relógios',
         localNome: 'Yodobashi-Akiba',
         bairroOuRegiao: 'Akihabara, Chiyoda-ku, Tóquio',
         endereco: '1-1 Kanda Hanaokacho, Chiyoda City, Tokyo 101-0028',
@@ -745,15 +738,15 @@ class MockRoteirosData {
         avaliacao: 4.9,
         linkExterno: 'https://www.yodobashi.com/',
         tags: ['Eletrônicos', 'Relógios', 'Áudio', 'Tax-Free'],
-        comentario:
-            'Levar passaporte físico original para isenção de 10% de imposto (Tax-Free) + 5% de desconto adicional com cartão Visa.',
+        comentario: 'Levar passaporte físico original para isenção de 10% de imposto (Tax-Free) + 5% de desconto adicional com cartão Visa.',
       ),
       ItemRoteiro(
         id: 'com-02',
         roteiroId: 'rot-01',
         categoria: CategoriaItem.compras,
         nome: 'Loft Ginza Flagship Store',
-        subtitulo: 'Papelaria japonesa, canetas, organizadores e itens de design',
+        subtitulo:
+            'Papelaria japonesa, canetas, organizadores e itens de design',
         localNome: 'Ginza Loft',
         bairroOuRegiao: 'Ginza, Chuo-ku, Tóquio',
         endereco: '2-4-6 Ginza, Chuo City, Tokyo 104-0061',
@@ -772,8 +765,7 @@ class MockRoteirosData {
         avaliacao: 4.8,
         linkExterno: 'https://www.loft.co.jp/',
         tags: ['Papelaria', 'Design', 'Presentes'],
-        comentario:
-            'Excelente para comprar cadernos Hobonichi, canetas Uni-ball/Pilot exclusivas do Japão e souvenirs criativos.',
+        comentario: 'Excelente para comprar cadernos Hobonichi, canetas Uni-ball/Pilot exclusivas do Japão e souvenirs criativos.',
       ),
       ItemRoteiro(
         id: 'com-03',
@@ -799,15 +791,15 @@ class MockRoteirosData {
         avaliacao: 4.8,
         linkExterno: 'https://www.nintendo.co.jp/officialstore/',
         tags: ['Games', 'Nintendo', 'Cultura Pop'],
-        comentario:
-            'Conferir os itens exclusivos da linha The Legend of Zelda e o Mewtwo em tamanho real na entrada do Pokémon Center.',
+        comentario: 'Conferir os itens exclusivos da linha The Legend of Zelda e o Mewtwo em tamanho real na entrada do Pokémon Center.',
       ),
       ItemRoteiro(
         id: 'com-04',
         roteiroId: 'rot-01',
         categoria: CategoriaItem.compras,
         nome: 'Aritsugu — Cutelaria Artesanal de Kyoto',
-        subtitulo: 'Facas japonesas forjadas à mão com gravação gratuita do nome',
+        subtitulo:
+            'Facas japonesas forjadas à mão com gravação gratuita do nome',
         localNome: 'Aritsugu Nishiki',
         bairroOuRegiao: 'Nakagyo-ku, Kyoto',
         endereco: '219 Kajiyacho, Nakagyo Ward, Kyoto 604-8054',
@@ -826,8 +818,7 @@ class MockRoteirosData {
         avaliacao: 4.9,
         linkExterno: 'https://kyoto-nishiki.or.jp/',
         tags: ['Cutelaria', 'Artesanato', 'Kyoto'],
-        comentario:
-            'Fundada em 1560. Eles gravam o nome em kanji ou alfabeto latino na lâmina na hora. Lembrar de despachar na mala!',
+        comentario: 'Fundada em 1560. Eles gravam o nome em kanji ou alfabeto latino na lâmina na hora. Lembrar de despachar na mala!',
       ),
       ItemRoteiro(
         id: 'com-05',
@@ -853,15 +844,15 @@ class MockRoteirosData {
         avaliacao: 4.8,
         linkExterno: 'https://nakano-broadway.com/',
         tags: ['Retrô', 'Relógios', 'Colecionáveis'],
-        comentario:
-            'Muitas lojas pequenas só abrem a partir das 12h00 ou 13h00. Ótimo lugar para achar portáteis e relógios raros.',
+        comentario: 'Muitas lojas pequenas só abrem a partir das 12h00 ou 13h00. Ótimo lugar para achar portáteis e relógios raros.',
       ),
       ItemRoteiro(
         id: 'com-06',
         roteiroId: 'rot-01',
         categoria: CategoriaItem.compras,
         nome: 'Don Quijote Mega Shibuya (Snacks & Cosméticos)',
-        subtitulo: 'Compras finais de matchas, KitKats regionais e farmácia japonesa',
+        subtitulo:
+            'Compras finais de matchas, KitKats regionais e farmácia japonesa',
         localNome: 'MEGA Don Quijote Shibuya Main Store',
         bairroOuRegiao: 'Udagawacho, Shibuya, Tóquio',
         endereco: '28-6 Udagawacho, Shibuya City, Tokyo 150-0042',
@@ -880,8 +871,7 @@ class MockRoteirosData {
         avaliacao: 4.5,
         linkExterno: 'https://www.donki.com/en/',
         tags: ['Snacks', 'Farmácia', 'Compras Finais'],
-        comentario:
-            'Compras Tax-Free são lacradas na loja e só podem ser abertas após sair do Japão (colocar direto na mala despachada).',
+        comentario: 'Compras Tax-Free são lacradas na loja e só podem ser abertas após sair do Japão (colocar direto na mala despachada).',
       ),
     ];
   }

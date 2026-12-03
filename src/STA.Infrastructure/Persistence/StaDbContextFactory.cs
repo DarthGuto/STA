@@ -7,15 +7,13 @@ public sealed class StaDbContextFactory : IDesignTimeDbContextFactory<StaDbConte
 {
     public StaDbContext CreateDbContext(string[] args)
     {
-        var connectionString =
-            Environment.GetEnvironmentVariable("ConnectionStrings__Default")
-            ?? Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection");
+        var connectionString = DatabaseConnectionStringResolver.Resolve();
 
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             throw new InvalidOperationException(
                 "A conexão do banco não foi carregada. Execute " +
-                "'source ~/.sta-dev-env.zsh' antes de usar o Entity Framework.");
+                "Configure ConnectionStrings__Default ou execute 'neon env pull' para criar .env.local.");
         }
 
         var options = new DbContextOptionsBuilder<StaDbContext>()

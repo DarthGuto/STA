@@ -490,3 +490,5 @@ corte-vertical/prints/
 *cópia*
 
 CriadoPorAcidente/
+.neon
+.env.local

@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/state/app_state.dart';
+import 'package:frontend/widgets/acao_localizacao.dart';
 
 /// Conteúdo compartilhado do detalhe, usado pela biblioteca e pelos roteiros.
 class ItemDetalheSheet extends StatefulWidget {
@@ -278,7 +279,13 @@ class _ItemDetalheSheetState extends State<ItemDetalheSheet> {
                       '${widget.etiquetaDia} · ${item.horarioInicio} (${_duracao(item.duracaoMinutos)})',
                 ),
                 const SizedBox(height: 8),
-                _InfoLinha(icon: Icons.place_outlined, text: _local(item)),
+                AcaoLocalizacao(
+                  item: item,
+                  child: _InfoLinha(
+                    icon: Icons.place_outlined,
+                    text: _local(item),
+                  ),
+                ),
                 const SizedBox(height: 8),
                 _InfoLinha(icon: Icons.payments_outlined, text: original),
                 if (item.comentario.trim().isNotEmpty) ...[

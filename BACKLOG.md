@@ -1,6 +1,6 @@
 # Backlog — STA
 
-Atualizado em 01/12/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api) e o diagnóstico do front-end Flutter.
+Atualizado em 03/12/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api) e o diagnóstico do front-end Flutter.
 
 Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · **P1** inconsistência ou dívida técnica
 
@@ -32,7 +32,7 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 ## 2. Pendente — Back-end
 
 ### 2.1 Falha rápida em 429 de cota diária (PerDay)
-- [ ] Conferir nos extratores/orquestrador se 429 com indicação `PerDay` falha na hora, sem retries longos. Backoff só para erros transitórios (503, rate-limit momentâneo).
+- [x] Conferido nos extratores/orquestrador: 429 com indicação `PerDay` falha imediatamente com categoria `COTA_DIARIA`; retry/backoff fica restrito a rate-limit transitório e 503.
 - **Pronto quando:** 429 de cota diária não gera espera improdutiva e marca a tentativa com clareza para o fallback e o Runner.
 
 ### 2.2 Moeda de referência do usuário (padrão USD)
@@ -45,23 +45,60 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Depende de:** 2.2. Também resolve as taxas fixas do front (3.2, item 6).
 
 ### 2.4 BYOK (chave de API própria) com segurança
-- [ ] Aceitar chave do usuário (cota e faturamento próprios), com fallback para a chave do ambiente e redaction rigoroso em logs, exceções e respostas.
+- [x] Configurar provedor/modelo e chave pessoal no app nativo; guardar a chave em armazenamento seguro local, separado por conta autenticada, sem incluí-la no snapshot da STA.
+- [x] Quando há chave pessoal, enviar imagem e chave diretamente ao endpoint HTTPS fixo do provedor escolhido, sem passar pela STA.Api/STA.AiService; impedir redirecionamentos e não exibir corpos brutos de erro. Sem chave pessoal, manter a rota atual usando a configuração do servidor.
+- [ ] Validar chamada real com chaves de cada provedor suportado e compilar/testar a variante Android.
 - **Pronto quando:** a chave própria funciona sem vazar em nenhum canal e o fallback é seguro quando ausente.
 - **Atenção:** o histórico já teve versão que montava `?key={_apiKey}` na URL. Garantir que logs de URL nunca registrem a chave.
 
 ### 2.5 Provedor e modelo configuráveis por usuário/contexto
-- [ ] Resolver provedor e modelo por usuário, roteiro ou requisição, sem depender só de variáveis de ambiente globais.
+- [x] Resolver provedor e modelo da configuração segura local da conta; a escolha vale para as capturas feitas nesse aparelho e não depende das variáveis globais quando a chave pessoal está ativa.
 - **Pronto quando:** a extração respeita a escolha e mantém compatibilidade com os padrões atuais.
 
 ### 2.6 Extrator local (`ExtratorLocal`)
-- [ ] Avaliar memória, latência e aderência a JSON estruturado na plataforma alvo e, se viável, implementar sobre `IExtratorDeItem`.
+- [x] Avaliação inicial: não há OCR ou modelo local no app; o fallback atual usa apenas o nome do arquivo. OCR isolado não identifica com confiança lugares, preço e ambiguidades, e não atende ao contrato de extração semântica.
+- [ ] Reavaliar implementação local quando houver um modelo multimodal pequeno com licença, tamanho, memória e qualidade validados em iOS e Android; manter o fallback atual explicitamente parcial até lá.
 - **Pronto quando:** plugável sem alterar os casos de uso e sem comprometer a estabilidade do dispositivo.
 
 ### 2.7 Fluxo de captura e processamento de imagens
-- [ ] Consolidar o contrato da `STA.Api` para envio individual e em lote, com status por imagem, ordem original do envio, consulta de resultados e atualização posterior do item salvo.
-- [ ] Garantir que cada resultado da IA seja salvo primeiro na biblioteca global de sugestões. A revisão posterior deve atualizar o mesmo item, sem criar duplicata, e permitir associação a um roteiro.
-- [ ] Preservar sempre os arquivos originais do usuário. Apagar somente cópias temporárias derivadas criadas pelo serviço, conforme a política de retenção.
+- [x] Contrato da `STA.Api` para envio individual e em lote, com status por imagem, ordem original do envio, consulta de resultados e atualização posterior do item salvo.
+- [x] Cada resultado da IA é salvo primeiro na biblioteca global de sugestões. A revisão atualiza o mesmo item pelo ID, sem duplicata, e permite associação a um roteiro.
+- [x] Arquivos originais do usuário são preservados; o serviço remove somente cópias temporárias derivadas conforme a política de retenção.
 - **Pronto quando:** envios individuais e em lote mantêm status e ordenação, resultados completos e parciais ficam consultáveis, e a edição do usuário atualiza o item persistido.
+
+### 2.8 Autenticação e recuperação de acesso
+- [ ] **Login por provedores sociais:** oferecer login via Google, Apple e Instagram, vinculando as identidades à conta STA existente quando aplicável e preservando o acesso por e-mail.
+- [x] **Recuperação por e-mail:** solicitar e validar código de uso único, com validade curta, hash no banco, limite de tentativas e resposta que não revela se a conta existe.
+- [ ] **Recuperação por telefone:** permitir redefinição via SMS e/ou WhatsApp após escolha e configuração do provedor.
+- [ ] **Configuração de SMTP e validação no aparelho:** configurar o remetente/servidor por segredo de ambiente, aplicar a migração e confirmar entrega do código.
+- **Pronto quando:** a pessoa consegue entrar ou recuperar acesso com segurança, com confirmação de identidade e tratamento claro para contas já existentes.
+- **Observação:** confirmar disponibilidade e requisitos dos provedores, especialmente Instagram, e escolher os canais de recuperação antes da implementação.
+
+### 2.9 Leitura e tradução de cardápio por imagem
+- [x] **Capturar cardápio com câmera ou galeria:** abrir o fluxo especializado a partir da tela de captura e analisar uma imagem com o provedor pessoal configurado no aparelho.
+- [x] **Extrair itens estruturados:** organizar pratos e bebidas por seção, com nome original, tradução, descrição, preço/moeda originais, ingredientes e alertas explicitamente identificáveis; marcar trechos ambíguos para conferência sem inventar conteúdo.
+- [x] **Oferecer resultados complementares:** mostrar lista interativa, copiar/compartilhar texto e gerar uma ficha visual traduzida exportável.
+- [x] **Integrar com roteiros e biblioteca:** permitir escolher um prato e salvá-lo como gastronomia no roteiro selecionado ou na biblioteca global, preservando preço/moeda e contexto do restaurante.
+- [x] **Apoiar conferência no local:** alternar nome original e mostrar ingredientes, alertas e motivo específico de conferência retornados pela IA.
+- [x] **Gerar imagem legível:** renderizar uma ficha visual traduzida pelo app, sem reconstruir ou alterar a foto original.
+- [ ] **Validar em aparelho e provedores:** conferir câmera/galeria, análise real em cada provedor suportado, cópia, compartilhamento, imagem exportada e salvamento em roteiro/biblioteca.
+- **Pronto quando:** a pessoa consegue fotografar ou escolher uma imagem, consultar itens e preços traduzidos com moeda preservada, copiar/compartilhar o texto, exportar uma imagem legível e adicionar escolhas ao roteiro. Trechos incertos devem ser identificados como incertos, sem inventar conteúdo.
+- **Notas de implementação:** criar contrato e endpoint específicos de cardápio, com extração estruturada distinta da análise genérica de itens. Reaproveitar a infraestrutura de provedores/fallbacks e respeitar as preferências existentes de rede e resolução de imagem. A conversão monetária é auxiliar e não altera o preço/moeda originais.
+
+### 2.10 Auto Arrange a partir da biblioteca global
+- [x] O roteiro aceita destino livre persistido e o Auto Arrange consulta a biblioteca global usando correspondência textual com região/local/endereço/nome.
+- [x] Incluir os itens compatíveis marcados como Imprescindíveis, mesmo que ainda não estejam associados ao roteiro.
+- [x] Preencher o tempo disponível com itens compatíveis, respeitando dia fixo, horário fixo, janela de validade, duração e tempo disponível; itens imprescindíveis incompatíveis continuam incluídos e são contados como fora da capacidade.
+- [x] Manter o carrossel/lista de sugestões visível no roteiro, com filtro por categoria, inclusive após a organização automática.
+- [x] Distribuir itens complementares preferindo categorias menos representadas em cada dia, preservando horários fixos, janelas, duração, disponibilidade e evitando sobreposições.
+- **Pronto quando:** organizar um roteiro combina itens prioritários globais e sugestões relevantes da biblioteca sem perder seus dados ou regras; o usuário pode revisar a proposta antes de aplicá-la. A heurística local ainda precisa ser validada com roteiros e combinações reais.
+
+### 2.11 Revisão acionável e mensagens de rede
+- [x] Orientar a IA a sinalizar revisão apenas quando houver dúvida concreta e ação possível; armazenar e exibir o motivo específico. Ausência de dado opcional, como preço/endereço, não exige revisão.
+- [x] Separar resultado pendente de organização do lote de item sinalizado pela IA; a interface não deve dizer simultaneamente que nenhum item requer revisão e que há imagem para revisar.
+- [x] Não exibir aviso de política “Apenas Wi-Fi” quando o aparelho já está em Wi-Fi. A fila aguarda a conexão permitida sem gerar aviso de erro pela preferência em si.
+- [x] Em conexão móvel sem Wi-Fi, oferecer ação explícita para liberar dados móveis somente para cada lote bloqueado, sem alterar a preferência geral.
+- **Pronto quando:** revisão aponta motivo concreto e ação possível; preferência de rede é aplicada sem alertas falsos, e falhas informadas oferecem uma ação que a pessoa pode executar.
 
 ---
 
@@ -89,7 +126,7 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
    - Problema: o card exibe `status` (“Desejado”/“Confirmado”) e a inclusão manual no roteiro define “Confirmado”, confundindo planejamento no roteiro com a certeza pessoal do usuário.
    - Correção: a certeza só muda quando o usuário a escolhe explicitamente na edição do item; adicionar ao roteiro não deve alterar essa decisão.
 
-8. [ ] **Editar qualquer item já salvo**
+8. [x] **Editar qualquer item já salvo**
    - Problema: itens existentes, inclusive itens analisados pela IA, não exibem sempre uma ação de edição acessível.
    - Correção: disponibilizar o lápis em todos os itens salvos, abrindo a edição do mesmo item e preservando seu ID.
 
@@ -98,28 +135,43 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 ### 3.2 P1 — Pontos de atenção
 
 1. [x] **Criação de roteiro fora do `StaAppState`**: centralizada em um método do estado, junto com a ordenação.
-2. [ ] **Paleta de acessibilidade parcial** (`RoteiroDetalheScreen`): trocar `tealPrimary`, `coralAction` e `sunYellow` fixos por `AppColors.activePrimary`, `activeAction` e `activeHighlight`, como nas outras telas.
-3. [ ] **`ItemRoteiro` sem `==`/`hashCode`**: `pagoAntecipadamente` agora é campo final do modelo; avaliar igualdade estrutural separadamente.
-4. [ ] **Dados mockados com referências compartilhadas**: `MockRoteirosData` reaproveita `itensToquioKyoto.take(...)` em `rot-02` e `rot-03` com os mesmos IDs e `roteiroId: 'rot-01'`. Apagar um item em um roteiro pode removê-lo dos outros. Dar IDs e `roteiroId` próprios por roteiro.
-5. [ ] **Erros engolidos na persistência**: `catch` em `web_storage_*.dart` e `catch (_) {}` no `StaAppState` escondem quota excedida, storage bloqueado e JSON inválido. Registrar e mostrar feedback.
-6. [ ] **URL padrão `localhost`**: a URL padrão do serviço de IA não funciona em celular físico nem em emulador. Tornar a URL configurável. Cotações fixas removidas (ver 2.3).
-7. [ ] **Botões animados duplicados**: `_ActionPulse`, `_TapBounceButton` e `_ConfigPulseButton` repetem a mesma estrutura. Extrair um widget compartilhado.
-8. [ ] **Dependência possivelmente sem uso**: `material_ui: ^1.1.0` no `pubspec.yaml`. Confirmar e remover se não for usada.
-9. [ ] **Identificação da conta nas configurações**: exibir o e-mail da conta autenticada. Manter login por e-mail como forma inicial de acesso; avaliar login por nome de usuário posteriormente.
-10. [ ] **Ação de localização consistente em todo o app**: sempre que um item de roteiro mostrar endereço ou localização, tornar o texto e/ou ícone acionável e sugerir abrir no app de preferência da pessoa (Google Maps, Apple Maps, Waze ou Uber), com fallback se o app não estiver instalado. Avaliar, separadamente, a viabilidade de um mapa embutido com solução gratuita. Considerar Lyft, Cabify e 99 futuramente, se fizer sentido.
-11. [ ] **Menu adaptado por plataforma**: diferenciar as opções de configurações entre navegador e app nativo no celular. Na versão web, explicar ou ocultar opções que o navegador não consegue detectar/aplicar com confiabilidade (como distinguir Wi-Fi de rede celular); no app nativo, manter as opções compatíveis com os recursos do dispositivo.
+2. [x] **Paleta de acessibilidade parcial** (`RoteiroDetalheScreen`): cores da tela agora usam `AppColors.activePrimary`, `activeAction` e `activeHighlight`.
+3. [x] **Igualdade estrutural de `ItemRoteiro`**: igualdade e hash consideram todos os campos, com comparação estrutural de tags.
+4. [x] **Dados mockados isolados por roteiro**: `rot-02` e `rot-03` recebem cópias com IDs e `roteiroId` próprios.
+5. [x] **Erros de persistência visíveis**: erros locais e de sincronização são registrados e apresentados nas configurações, sem `catch` vazio no salvamento do estado.
+6. [x] **URL da API configurável**: os serviços usam `STA_API_BASE_URL` por `--dart-define`, evitando depender de `localhost` em dispositivo físico. Cotações fixas removidas (ver 2.3).
+7. [x] **Animações de botão compartilhadas**: as três implementações usam `AnimatedActionButton`.
+8. [x] **Dependência `material_ui` utilizada**: os imports de componentes visuais usam o pacote declarado no `pubspec.yaml`.
+9. [x] **Identificação da conta nas configurações**: exibir o e-mail da sessão; manter login por e-mail como forma inicial de acesso.
+10. [x] **Ação de localização consistente**: endereço e localização abrem seletor para Google Maps, Apple Maps, Waze ou Uber, com fallback web para mapas.
+11. [x] **Menu adaptado por plataforma**: no navegador, informa a limitação de identificar Wi-Fi/celular; no app nativo, mantém a escolha de rede.
 
 ### 3.3 Fluxo de captura e importação por IA
-- [ ] **Captura contínua pela câmera:** verificar o tamanho da imagem, reduzir a cópia de envio quando necessário segundo o perfil de qualidade e enfileirar a análise sem bloquear a câmera. Permitir novas fotos enquanto as anteriores são enviadas ou analisadas.
+- [x] **Captura contínua pela câmera:** aplicar o perfil de resolução à cópia de envio e liberar novas capturas enquanto a fila analisa as anteriores.
 - [x] **Política de rede na fila:** quando a preferência for “Apenas Wi-Fi”, manter os envios aguardando até haver Wi-Fi; informar o estado da fila e retomar os envios quando a conexão permitida voltar.
-- [ ] **Galeria com uma imagem:** manter a imagem visível durante o processamento, com indicação/animação de análise; ao receber o resultado, exibir o item real para revisão. Como ele já foi salvo na biblioteca global, editar confirmação, requisito de ingresso e data/horário deve atualizar esse mesmo item.
-- [ ] **Galeria com várias imagens:** aceitar seleção múltipla, mostrar processamento por imagem ou no banner, preservar a ordem de envio e exibir os resultados em dois grupos: primeiro itens completos, depois itens parciais/requerendo revisão; dentro de cada grupo, respeitar a ordem de envio.
-- [ ] **Revisão e destino:** permitir selecionar itens retornados para associar ao roteiro escolhido; itens não selecionados continuam como sugestões globais. Campos confirmados, requisito de ingresso e data/horário devem persistir na entrada correspondente.
-- [ ] **Falha, resultado parcial e nova tentativa:** mostrar o estado real de cada imagem e permitir revisão ou reenvio sem apresentar a prévia local como se fosse resultado da IA; não apagar a mídia original.
-- [ ] **Banner após mover para Stand-by:** a confirmação no rodapé deve desaparecer automaticamente após alguns segundos, sem exigir que o usuário toque em “Desfazer”.
-- [ ] **Reanálise após “Desfazer”:** desfazer deve restaurar o item a um estado em que possa ser analisado novamente, preservando a referência à imagem original e permitindo reenviar sem recriar manualmente a captura.
-- [ ] **Banner não pode cobrir ações fixas:** mensagens de confirmação (por exemplo, “Incluído em ...”) devem respeitar a área ocupada pelos botões inferiores e continuar legíveis sem bloquear nenhuma ação.
+- [x] **Galeria com uma imagem:** manter a imagem e o estado de análise visíveis; o resultado abre para revisão e atualiza o item global pelo mesmo ID.
+- [x] **Galeria com várias imagens:** aceitar seleção múltipla, mostrar progresso, preservar ordem e separar resultados completos dos que precisam de revisão.
+- [x] **Revisão e destino:** selecionar resultados para associar ao roteiro; os demais continuam como sugestões globais e os campos atualizam o item correspondente.
+- [x] **Falha, resultado parcial e nova tentativa:** exibir resultados parciais, manter originais em memória até a revisão e permitir reenviar somente as imagens com falha.
+- [x] **Banner após mover para Stand-by:** a confirmação desaparece automaticamente após cinco segundos.
+- [x] **Reanálise após “Desfazer”:** desfazer restaura o item e mantém a referência à imagem original para novo envio.
+- [x] **Banner não cobre ações fixas:** a confirmação mantém margem inferior em telas estreitas para não cobrir os controles.
 - **Pronto quando:** a câmera permanece pronta para capturas sucessivas; envios individuais e em lote têm feedback claro; resultados completos/parciais aparecem na ordem combinada; e a revisão salva alterações no item global correto.
+
+### 3.4 Fluxo de navegação e descoberta de itens
+- [x] **Importação de imagem única:** ao importar uma imagem da galeria ou fechar a câmera após uma captura, retornar à tela que iniciou a ação e mostrar o estado do processamento. Quando terminar, mostrar um banner de conclusão com ação “Abrir item”, sem interromper a navegação.
+- [x] **Importação em lote:** retornar à tela de origem, informar que as imagens seguem em processamento em segundo plano e não abrir os resultados automaticamente.
+- [x] **Câmera e fila de capturas:** manter as fotos em uma fila temporária enquanto a tela da câmera estiver aberta; permitir remover capturas acidentais; ao fechar, enviar uma imagem no fluxo individual ou várias como lote e retornar à tela de origem.
+- [x] **Destaque visual de item novo da IA:** destacar na lista o item recém-retornado pela IA até sua primeira abertura. Esse estado é exclusivo para resultados da IA, não se aplica a inclusões manuais e não deve adicionar tag, selo ou indicador persistente à interface.
+- [x] **Alternar sugestões do roteiro:** adicionar ao carrossel um controle com seta para baixo que alterna entre o carrossel compacto atual e uma lista completa de sugestões, mantendo os filtros por categoria.
+- [x] **Busca e filtros na biblioteca:** oferecer campo de busca textual e filtro por categoria na lista de itens salvos, para localizar itens em bibliotecas grandes.
+- [ ] **Interação durante a animação do carrossel de roteiros:** a alteração recente não ficou a contento segundo o usuário. Retomar depois para avaliar alternativas de movimento e interação, sem considerar resolvido.
+- **Pronto quando:** o retorno da captura respeita a tela de origem e o tamanho do lote; resultados individuais podem ser abertos pelo banner ou automaticamente quando apropriado; itens recém-chegados da IA são reconhecíveis sem poluir os cards; sugestões e biblioteca continuam fáceis de percorrer e buscar.
+
+### 3.5 Identidade visual e nome do aplicativo
+- [ ] **Renomear o app para Simple Trip:** atualizar o nome exibido no launcher e nos metadados das plataformas iOS e Android, sem alterar identificadores técnicos do app ou da API.
+- [ ] **Substituir o ícone do app:** criar/aplicar o ícone aprovado em todos os tamanhos e variantes exigidos pelo iOS e Android, incluindo ícones adaptativos no Android.
+- **Pronto quando:** o app instalado aparece como “Simple Trip” com o novo ícone em ambos os sistemas.
 
 ---
 
@@ -132,3 +184,15 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 5. **Alinhamento de UI e limpeza** (3.2: itens 2 a 8).
 6. **BYOK e configuração dinâmica** (2.4 → 2.5).
 7. **Extrator local** (2.6), por último, por ser o item de maior incerteza.
+
+## 5. Migração para stage remoto
+
+- [x] Diagnosticar a provável falha de login no iPhone: build nativa sem `STA_API_BASE_URL` tentava usar `localhost`, que aponta para o próprio iPhone.
+- [x] Preparar imagens Docker multi-stage para `STA.Api` e `STA.AiService`, mantendo segredos fora do repositório.
+- [x] Preparar Blueprint de stage com serviços de container separados; nenhuma infraestrutura ou banco de produção é criado.
+- [x] Tornar explícita a falta de URL em builds móveis e aumentar o timeout de login para a retomada de serviço gratuito suspenso.
+- [ ] Criar o projeto/branch Neon exclusivo de stage, inserir a connection string no serviço API e aplicar as migrations.
+- [ ] Criar os serviços a partir do Blueprint e configurar os segredos de análise do stage.
+- [ ] Recompilar e instalar no iPhone usando a URL HTTPS real da API stage; confirmar login, persistência e estado.
+- [ ] Migrar arquivos temporários de análise para armazenamento durável antes de considerar captura em lote confiável em containers com disco efêmero.
+- **Fora de escopo por enquanto:** produção, banco de produção e importação de dados locais.

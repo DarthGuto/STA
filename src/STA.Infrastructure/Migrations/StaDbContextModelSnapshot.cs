@@ -602,6 +602,16 @@ namespace STA.Infrastructure.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
 
+                    b.Property<string>("HashCodigoRedefinicaoSenha")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset?>("ExpiraCodigoRedefinicaoSenhaEm")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("TentativasCodigoRedefinicaoSenha")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Nome")
                         .HasMaxLength(160)
                         .HasColumnType("character varying(160)");
