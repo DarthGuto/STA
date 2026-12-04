@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +9,9 @@ import 'package:frontend/main.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/configuracao_provedor_ia_service.dart';
 import 'package:frontend/services/fila_analise_capturas_service.dart';
+import 'package:frontend/services/preferencia_transporte_service.dart';
 import 'package:frontend/state/app_state.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class ConfiguracoesScreen extends StatefulWidget {
   const ConfiguracoesScreen({super.key});
@@ -23,6 +27,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
   void initState() {
     super.initState();
     _configuracaoIa = ConfiguracaoProvedorIaService.instance.carregar();
+    unawaited(PreferenciaTransporteService.instance.carregar());
   }
 
   Future<void> _abrirConfiguracaoProvedorIa() async {
@@ -68,6 +73,17 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                   'A chave fica no armazenamento seguro deste aparelho. Imagens e chave vão diretamente ao provedor escolhido; a STA.Api não recebe nem salva a chave.',
                 ),
                 const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => launchUrl(
+                      Uri.parse(provedor.paginaChaves),
+                      mode: LaunchMode.externalApplication,
+                    ),
+                    icon: const Icon(Icons.open_in_new_rounded),
+                    label: const Text('Abrir página de chaves do provedor'),
+                  ),
+                ),
                 DropdownButtonFormField<ProvedorIaPessoal>(
                   initialValue: provedor,
                   decoration: const InputDecoration(labelText: 'Provedor'),
@@ -261,6 +277,7 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
             final politicaRede = StaAppState.instance.politicaRedeEnvio;
             final moedaAtual = StaAppState.instance.moedaPreferida;
             final modoDaltonico = StaAppState.instance.modoDaltonico;
+            final modoAparencia = StaAppState.instance.modoAparencia;
             final qtdSugestoes = StaAppState.instance.sugestoesGlobais.length;
             final qtdStandBy = StaAppState.instance.standByCapturas.length;
             final filaCapturas = FilaAnaliseCapturasService.instance;
@@ -350,6 +367,28 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                             letterSpacing: -0.3,
                           ),
                         ),
+                      ),
+                      const SizedBox(width: 10),
+                      AnimatedBuilder(
+                        animation: StaAuthService.instance,
+                        builder: (context, _) {
+                          final url = StaAuthService.instance.avatarUrl;
+                          return CircleAvatar(
+                            radius: 23,
+                            backgroundColor: AppColors.activePrimary.withValues(
+                              alpha: 0.12,
+                            ),
+                            backgroundImage: url == null
+                                ? null
+                                : NetworkImage(url),
+                            child: url == null
+                                ? Icon(
+                                    Icons.person_outline_rounded,
+                                    color: primary,
+                                  )
+                                : null,
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -827,6 +866,82 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                             ),
                           );
                         }).toList(),
+                      ),
+
+                      const SizedBox(height: 22),
+                      Text(
+                        'APARÊNCIA',
+                        style: TextStyle(
+                          color: primary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Acompanhe o sistema ou escolha um tema para este perfil.',
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.72),
+                          fontSize: 13.5,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        children: ModoAparencia.values
+                            .map(
+                              (modo) => ChoiceChip(
+                                label: Text(modo.rotulo),
+                                selected: modo == modoAparencia,
+                                onSelected: (_) => StaAppState.instance
+                                    .definirModoAparencia(modo),
+                              ),
+                            )
+                            .toList(),
+                      ),
+
+                      const SizedBox(height: 22),
+                      Text(
+                        'APP DE TRANSPORTE PREFERIDO',
+                        style: TextStyle(
+                          color: primary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Esse serviço aparece primeiro quando você toca na localização de um item.',
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.72),
+                          fontSize: 13.5,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      AnimatedBuilder(
+                        animation: PreferenciaTransporteService.instance,
+                        builder: (context, _) => Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: AppTransporte.values.map((app) {
+                            final selecionado =
+                                PreferenciaTransporteService
+                                    .instance
+                                    .preferido ==
+                                app;
+                            return ChoiceChip(
+                              label: Text(app.rotulo),
+                              selected: selecionado,
+                              onSelected: (_) => PreferenciaTransporteService
+                                  .instance
+                                  .definir(app),
+                            );
+                          }).toList(),
+                        ),
                       ),
 
                       const SizedBox(height: 22),

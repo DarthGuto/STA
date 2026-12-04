@@ -14,6 +14,14 @@ enum ProvedorIaPessoal {
   const ProvedorIaPessoal(this.rotulo);
   final String rotulo;
 
+  String get paginaChaves => switch (this) {
+    ProvedorIaPessoal.gemini => 'https://aistudio.google.com/app/apikey',
+    ProvedorIaPessoal.openAi => 'https://platform.openai.com/api-keys',
+    ProvedorIaPessoal.openRouter => 'https://openrouter.ai/settings/keys',
+    ProvedorIaPessoal.groq => 'https://console.groq.com/keys',
+    ProvedorIaPessoal.mistral => 'https://console.mistral.ai/api-keys/',
+  };
+
   String get endpoint => switch (this) {
     ProvedorIaPessoal.gemini => 'https://generativelanguage.googleapis.com',
     ProvedorIaPessoal.openAi => 'https://api.openai.com',

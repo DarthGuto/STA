@@ -313,79 +313,165 @@ public static class AuthEndpoints
             return GerarRespostaToken(ConstruirClaimsUsuario(usuario), config);
         });
 
+        group.MapPost("/facebook/nonce", (FacebookLoginNonceStore nonces) =>
+            Results.Ok(new { nonce = nonces.Emitir() }));
+
         group.MapPost("/facebook", async (
             FacebookLoginRequest request,
             StaDbContext db,
             IConfiguration config,
             IHttpClientFactory httpClientFactory,
+            FacebookLoginNonceStore nonces,
             CancellationToken ct) =>
         {
-            if (string.IsNullOrWhiteSpace(request.AccessToken))
-                return Results.BadRequest(new { mensagem = "Token do Facebook é obrigatório." });
+            var temAccessToken = !string.IsNullOrWhiteSpace(request.AccessToken);
+            var temIdentityToken = !string.IsNullOrWhiteSpace(request.IdentityToken);
+            if (temAccessToken == temIdentityToken)
+                return Results.BadRequest(new { mensagem = "O Facebook não concluiu a autenticação. Tente novamente." });
 
             var appId = config["Facebook:AppId"];
-            var appSecret = config["Facebook:AppSecret"];
-            if (string.IsNullOrWhiteSpace(appId) || string.IsNullOrWhiteSpace(appSecret))
+            if (string.IsNullOrWhiteSpace(appId))
             {
                 return Results.Problem(
                     title: "Login Facebook não configurado",
-                    detail: "Configure Facebook:AppId e Facebook:AppSecret no ambiente da API.",
+                    detail: "Configure Facebook:AppId no ambiente da API.",
                     statusCode: StatusCodes.Status503ServiceUnavailable);
             }
 
             var client = httpClientFactory.CreateClient("ProviderAuth");
-            FacebookDebugToken? tokenInfo;
-            try
-            {
-                var appAccessToken = Uri.EscapeDataString($"{appId}|{appSecret}");
-                var debugUrl = "https://graph.facebook.com/debug_token"
-                    + $"?input_token={Uri.EscapeDataString(request.AccessToken.Trim())}"
-                    + $"&access_token={appAccessToken}";
-                var debugResponse = await client.GetFromJsonAsync<FacebookDebugTokenResponse>(debugUrl, ct);
-                tokenInfo = debugResponse?.Data;
-            }
-            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
-            {
-                return Results.Problem(
-                    title: "Falha ao validar token Facebook",
-                    detail: "Não foi possível comunicar com o serviço de autenticação da Meta.",
-                    statusCode: StatusCodes.Status502BadGateway);
-            }
+            string? facebookId;
+            string? facebookName;
+            string? facebookEmail;
+            string? facebookPicture = null;
 
-            if (tokenInfo is null || !tokenInfo.IsValid ||
-                !string.Equals(tokenInfo.AppId, appId, StringComparison.Ordinal) ||
-                string.IsNullOrWhiteSpace(tokenInfo.UserId))
-                return Results.Unauthorized();
-
-            FacebookProfile? perfil;
-            try
+            if (temIdentityToken)
             {
-                using var profileRequest = new HttpRequestMessage(
-                    HttpMethod.Get,
-                    "https://graph.facebook.com/me?fields=id,name,email,picture.type(large)");
-                profileRequest.Headers.Authorization =
-                    new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", request.AccessToken.Trim());
-                using var profileResponse = await client.SendAsync(profileRequest, ct);
-                if (!profileResponse.IsSuccessStatusCode)
+                // iOS Limited Login returns a signed OIDC identity token. It is
+                // not an access token and must never be sent to the Graph API.
+                IEnumerable<SecurityKey> signingKeys;
+                try
+                {
+                    var jwksJson = await client.GetStringAsync(
+                        "https://www.facebook.com/.well-known/oauth/openid/jwks/", ct);
+                    signingKeys = new JsonWebKeySet(jwksJson).GetSigningKeys();
+                }
+                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+                {
+                    return Results.Problem(
+                        title: "Falha ao validar o login Facebook",
+                        detail: "Não foi possível confirmar a identidade com a Meta. Tente novamente.",
+                        statusCode: StatusCodes.Status502BadGateway);
+                }
+
+                var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
+                ClaimsPrincipal principal;
+                try
+                {
+                    principal = handler.ValidateToken(
+                        request.IdentityToken!.Trim(),
+                        new TokenValidationParameters
+                        {
+                            ValidateIssuer = true,
+                            ValidIssuer = "https://www.facebook.com",
+                            ValidateAudience = true,
+                            ValidAudience = appId,
+                            ValidateIssuerSigningKey = true,
+                            IssuerSigningKeys = signingKeys,
+                            RequireSignedTokens = true,
+                            RequireExpirationTime = true,
+                            ValidateLifetime = true,
+                            ClockSkew = TimeSpan.FromSeconds(30)
+                        },
+                        out var validatedToken);
+                    if (validatedToken is not JwtSecurityToken jwt ||
+                        !string.Equals(jwt.Header.Alg, SecurityAlgorithms.RsaSha256, StringComparison.Ordinal))
+                        return Results.Unauthorized();
+                }
+                catch (Exception exception) when (exception is SecurityTokenException or ArgumentException)
+                {
                     return Results.Unauthorized();
-                perfil = await profileResponse.Content.ReadFromJsonAsync<FacebookProfile>(cancellationToken: ct);
+                }
+
+                var nonce = principal.FindFirst("nonce")?.Value;
+                if (!nonces.Consumir(nonce)) return Results.Unauthorized();
+                facebookId = principal.FindFirst("sub")?.Value;
+                facebookName = principal.FindFirst("name")?.Value;
+                facebookEmail = principal.FindFirst("email")?.Value;
+                if (string.IsNullOrWhiteSpace(facebookId)) return Results.Unauthorized();
             }
-            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+            else if (!string.IsNullOrWhiteSpace(request.AccessToken))
             {
-                return Results.Problem(
-                    title: "Falha ao consultar perfil Facebook",
-                    detail: "Não foi possível confirmar os dados da conta Meta.",
-                    statusCode: StatusCodes.Status502BadGateway);
+                var appSecret = config["Facebook:AppSecret"];
+                if (string.IsNullOrWhiteSpace(appSecret))
+                {
+                    return Results.Problem(
+                        title: "Login Facebook não configurado",
+                        detail: "Configure Facebook:AppSecret no ambiente da API.",
+                        statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+
+                FacebookDebugToken? tokenInfo;
+                try
+                {
+                    var appAccessToken = Uri.EscapeDataString($"{appId}|{appSecret}");
+                    var debugUrl = "https://graph.facebook.com/debug_token"
+                        + $"?input_token={Uri.EscapeDataString(request.AccessToken.Trim())}"
+                        + $"&access_token={appAccessToken}";
+                    var debugResponse = await client.GetFromJsonAsync<FacebookDebugTokenResponse>(debugUrl, ct);
+                    tokenInfo = debugResponse?.Data;
+                }
+                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+                {
+                    return Results.Problem(
+                        title: "Falha ao validar token Facebook",
+                        detail: "Não foi possível comunicar com o serviço de autenticação da Meta.",
+                        statusCode: StatusCodes.Status502BadGateway);
+                }
+
+                if (tokenInfo is null || !tokenInfo.IsValid ||
+                    !string.Equals(tokenInfo.AppId, appId, StringComparison.Ordinal) ||
+                    string.IsNullOrWhiteSpace(tokenInfo.UserId))
+                    return Results.Unauthorized();
+
+                FacebookProfile? perfil;
+                try
+                {
+                    using var profileRequest = new HttpRequestMessage(
+                        HttpMethod.Get,
+                        "https://graph.facebook.com/me?fields=id,name,email,picture.type(large)");
+                    profileRequest.Headers.Authorization =
+                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", request.AccessToken.Trim());
+                    using var profileResponse = await client.SendAsync(profileRequest, ct);
+                    if (!profileResponse.IsSuccessStatusCode)
+                        return Results.Unauthorized();
+                    perfil = await profileResponse.Content.ReadFromJsonAsync<FacebookProfile>(cancellationToken: ct);
+                }
+                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+                {
+                    return Results.Problem(
+                        title: "Falha ao consultar perfil Facebook",
+                        detail: "Não foi possível confirmar os dados da conta Meta.",
+                        statusCode: StatusCodes.Status502BadGateway);
+                }
+
+                if (perfil is null || !string.Equals(perfil.Id, tokenInfo.UserId, StringComparison.Ordinal))
+                    return Results.Unauthorized();
+                facebookId = perfil.Id;
+                facebookName = perfil.Name;
+                facebookEmail = perfil.Email;
+                facebookPicture = perfil.Picture?.Data?.Url;
+            }
+            else
+            {
+                return Results.BadRequest(new { mensagem = "O Facebook não concluiu a autenticação. Tente novamente." });
             }
 
-            if (perfil is null || !string.Equals(perfil.Id, tokenInfo.UserId, StringComparison.Ordinal))
-                return Results.Unauthorized();
-            if (string.IsNullOrWhiteSpace(perfil.Email) || !perfil.Email.Contains('@'))
-                return Results.BadRequest(new { mensagem = "A conta Facebook precisa compartilhar um e-mail válido para entrar no Simple Trip." });
+            if (string.IsNullOrWhiteSpace(facebookEmail) || !facebookEmail.Contains('@'))
+                return Results.BadRequest(new { mensagem = "O Facebook não compartilhou um e-mail válido. Autorize o compartilhamento de e-mail ou use outra forma de acesso." });
 
-            var emailNormalizado = NormalizarEmail(perfil.Email);
+            var emailNormalizado = NormalizarEmail(facebookEmail);
             var usuario = await db.Usuarios.FirstOrDefaultAsync(
-                u => u.FacebookSubjectId == perfil.Id || u.Email == emailNormalizado,
+                u => u.FacebookSubjectId == facebookId || u.Email == emailNormalizado,
                 ct);
 
             if (usuario is null)
@@ -393,11 +479,11 @@ public static class AuthEndpoints
                 usuario = new Usuario
                 {
                     Email = emailNormalizado,
-                    Nome = string.IsNullOrWhiteSpace(perfil.Name)
+                    Nome = string.IsNullOrWhiteSpace(facebookName)
                         ? emailNormalizado.Split('@')[0]
-                        : perfil.Name.Trim(),
-                    FacebookSubjectId = perfil.Id,
-                    AvatarUrl = perfil.Picture?.Data?.Url,
+                        : facebookName.Trim(),
+                    FacebookSubjectId = facebookId,
+                    AvatarUrl = facebookPicture,
                     CriadoEm = DateTimeOffset.UtcNow,
                     UltimoLoginEm = DateTimeOffset.UtcNow
                 };
@@ -405,11 +491,11 @@ public static class AuthEndpoints
             }
             else
             {
-                if (usuario.FacebookSubjectId is not null && usuario.FacebookSubjectId != perfil.Id)
+                if (usuario.FacebookSubjectId is not null && usuario.FacebookSubjectId != facebookId)
                     return Results.Conflict(new { mensagem = "Este e-mail já está associado a outro perfil Facebook." });
-                usuario.FacebookSubjectId = perfil.Id;
-                if (!string.IsNullOrWhiteSpace(perfil.Name)) usuario.Nome = perfil.Name.Trim();
-                usuario.AvatarUrl = perfil.Picture?.Data?.Url ?? usuario.AvatarUrl;
+                usuario.FacebookSubjectId = facebookId;
+                if (!string.IsNullOrWhiteSpace(facebookName)) usuario.Nome = facebookName.Trim();
+                usuario.AvatarUrl = facebookPicture ?? usuario.AvatarUrl;
                 usuario.UltimoLoginEm = DateTimeOffset.UtcNow;
             }
 
@@ -426,14 +512,20 @@ public static class AuthEndpoints
             Encoding.UTF8.GetBytes(segredo),
             Encoding.UTF8.GetBytes($"{email}:{codigo}")));
 
-    private static List<Claim> ConstruirClaimsUsuario(Usuario usuario) =>
-    [
-        new(JwtRegisteredClaimNames.Sub, usuario.Id.ToString()),
-        new(JwtRegisteredClaimNames.Email, usuario.Email),
-        new(ClaimTypes.Name, usuario.Nome ?? usuario.Email),
-        new("usuario_id", usuario.Id.ToString()),
-        new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
-    ];
+    private static List<Claim> ConstruirClaimsUsuario(Usuario usuario)
+    {
+        var claims = new List<Claim>
+        {
+            new(JwtRegisteredClaimNames.Sub, usuario.Id.ToString()),
+            new(JwtRegisteredClaimNames.Email, usuario.Email),
+            new(ClaimTypes.Name, usuario.Nome ?? usuario.Email),
+            new("usuario_id", usuario.Id.ToString()),
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+        };
+        if (!string.IsNullOrWhiteSpace(usuario.AvatarUrl))
+            claims.Add(new Claim("avatar_url", usuario.AvatarUrl));
+        return claims;
+    }
 
     private static IResult GerarRespostaToken(List<Claim> claims, IConfiguration config)
     {
@@ -470,7 +562,8 @@ public static class AuthEndpoints
         return Results.Ok(new TokenResponse(
             AccessToken: tokenString,
             TokenType: "Bearer",
-            ExpiresAt: expiraEm
+            ExpiresAt: expiraEm,
+            AvatarUrl: claims.FirstOrDefault(claim => claim.Type == "avatar_url")?.Value
         ));
     }
 
@@ -516,12 +609,14 @@ public sealed record RegistrarRequest(string Email, string Senha, string? Nome);
 public sealed record LoginRequest(string Email, string Senha);
 
 public sealed record GoogleLoginRequest(string IdToken);
-public sealed record FacebookLoginRequest(string AccessToken);
+public sealed record FacebookLoginRequest(string? AccessToken, string? IdentityToken);
+public sealed record FacebookLoginNonceResponse(string Nonce);
 public sealed record PasswordResetRequest(string Email);
 public sealed record PasswordResetCompleteRequest(string Email, string Codigo, string NovaSenha);
 
 public sealed record TokenResponse(
     string AccessToken,
     string TokenType,
-    DateTimeOffset ExpiresAt
+    DateTimeOffset ExpiresAt,
+    string? AvatarUrl = null
 );

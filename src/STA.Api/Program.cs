@@ -37,6 +37,7 @@ builder.Services.AddHttpClient();
 builder.Services.AddHttpClient("ProviderAuth").RemoveAllLoggers();
 builder.Services.AddHttpClient("Resend").RemoveAllLoggers();
 builder.Services.AddSingleton<IEmailRedefinicaoSenhaSender, EmailRedefinicaoSenhaSender>();
+builder.Services.AddSingleton<FacebookLoginNonceStore>();
 
 builder.Services
     .AddHttpClient<IAnalisadorImagem, AiServiceClient>((serviceProvider, client) =>

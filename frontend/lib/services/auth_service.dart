@@ -9,8 +9,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 class StaAuthSession {
   final String accessToken;
   final DateTime expiresAt;
+  final String? avatarUrl;
 
-  const StaAuthSession({required this.accessToken, required this.expiresAt});
+  const StaAuthSession({
+    required this.accessToken,
+    required this.expiresAt,
+    this.avatarUrl,
+  });
 }
 
 class StaAuthException implements Exception {
@@ -35,6 +40,7 @@ class StaAuthService extends ChangeNotifier {
   String? _accessToken;
   DateTime? _expiresAt;
   String? _emailAtual;
+  String? _avatarUrl;
   Timer? _timerExpiracao;
 
   String? get accessToken {
@@ -58,6 +64,7 @@ class StaAuthService extends ChangeNotifier {
 
   bool get estaAutenticado => accessToken != null;
   String? get emailAtual => estaAutenticado ? _emailAtual : null;
+  String? get avatarUrl => estaAutenticado ? _avatarUrl : null;
 
   Future<List<String>> lerEmailsLembrados() async {
     try {
@@ -118,13 +125,29 @@ class StaAuthService extends ChangeNotifier {
   );
 
   Future<StaAuthSession> entrarComFacebook({
-    required String accessToken,
-    required String email,
-  }) => _autenticar(
-    caminho: '/api/auth/facebook',
-    dados: {'accessToken': accessToken},
-    emailDaSessao: email,
-  );
+    required String? accessToken,
+    required String? identityToken,
+  }) async {
+    final dados = <String, String>{};
+    if (accessToken?.trim().isNotEmpty == true) {
+      dados['accessToken'] = accessToken!.trim();
+    }
+    if (identityToken?.trim().isNotEmpty == true) {
+      dados['identityToken'] = identityToken!.trim();
+    }
+    return _autenticar(caminho: '/api/auth/facebook', dados: dados);
+  }
+
+  Future<String> solicitarNonceLoginFacebook() async {
+    final resposta = await _postSemSessao('/api/auth/facebook/nonce', const {});
+    final nonce = (resposta['nonce'] ?? '').toString().trim();
+    if (nonce.isEmpty) {
+      throw const StaAuthException(
+        'Não foi possível iniciar o acesso seguro com Facebook. Tente novamente.',
+      );
+    }
+    return nonce;
+  }
 
   Future<StaAuthSession> cadastrar({
     required String nome,
@@ -165,6 +188,7 @@ class StaAuthService extends ChangeNotifier {
     _accessToken = null;
     _expiresAt = null;
     _emailAtual = null;
+    _avatarUrl = null;
     notifyListeners();
   }
 
@@ -221,12 +245,20 @@ class StaAuthService extends ChangeNotifier {
       );
     }
 
-    final sessao = StaAuthSession(accessToken: token, expiresAt: expiracao);
+    final avatar = (respostaJson['avatarUrl'] ?? respostaJson['AvatarUrl'])
+        ?.toString()
+        .trim();
+    final sessao = StaAuthSession(
+      accessToken: token,
+      expiresAt: expiracao,
+      avatarUrl: avatar == null || avatar.isEmpty ? null : avatar,
+    );
 
     _accessToken = sessao.accessToken;
     _expiresAt = sessao.expiresAt;
     final emailAutenticado = _normalizarEmail(emailDaSessao ?? dados['email']);
     _emailAtual = emailAutenticado.isEmpty ? null : emailAutenticado;
+    _avatarUrl = sessao.avatarUrl;
     _agendarExpiracao(sessao.expiresAt);
     await _lembrarEmail(emailAutenticado);
     notifyListeners();

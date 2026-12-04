@@ -41,6 +41,7 @@ dependencies:
   connectivity_plus: ^7.3.2
   url_launcher: ^6.3.3
   flutter_facebook_auth: ^7.3.3
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:

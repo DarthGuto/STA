@@ -302,7 +302,9 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
           controller: controlador,
           autofocus: true,
           textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(hintText: 'Cidade, estado ou país'),
+          decoration: const InputDecoration(
+            hintText: 'Destinos em sequência, separados por vírgula',
+          ),
         ),
         actions: [
           TextButton(

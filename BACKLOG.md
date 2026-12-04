@@ -1,6 +1,6 @@
 # Backlog — STA
 
-Atualizado em 03/12/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api) e o diagnóstico do front-end Flutter.
+Atualizado em 04/12/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api) e o diagnóstico do front-end Flutter.
 
 Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · **P1** inconsistência ou dívida técnica
 
@@ -48,6 +48,7 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] Configurar provedor/modelo e chave pessoal no app nativo; guardar a chave em armazenamento seguro local, separado por conta autenticada, sem incluí-la no snapshot da STA.
 - [x] Quando há chave pessoal, enviar imagem e chave diretamente ao endpoint HTTPS fixo do provedor escolhido, sem passar pela STA.Api/STA.AiService; impedir redirecionamentos e não exibir corpos brutos de erro. Sem chave pessoal, manter a rota atual usando a configuração do servidor.
 - [ ] **Reduzir atrito para configurar a chave:** avaliar e escolher o fluxo mais simples para a pessoa obter a chave no provedor de IA e cadastrá-la no app, mantendo instruções claras, validação e armazenamento seguro somente no aparelho.
+- [x] **Guiar a obtenção da chave:** apresentar links oficiais e instruções por provedor antes do cadastro. A validação real ainda depende da chave do usuário.
 - [ ] Validar chamada real com chaves de cada provedor suportado e compilar/testar a variante Android.
 - **Pronto quando:** a chave própria funciona sem vazar em nenhum canal e o fallback é seguro quando ausente.
 - **Atenção:** o histórico já teve versão que montava `?key={_apiKey}` na URL. Garantir que logs de URL nunca registrem a chave.
@@ -179,6 +180,13 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] **Destaque visual de item novo da IA:** destacar na lista o item recém-retornado pela IA até sua primeira abertura. Esse estado é exclusivo para resultados da IA, não se aplica a inclusões manuais e não deve adicionar tag, selo ou indicador persistente à interface.
 - [x] **Alternar sugestões do roteiro:** adicionar ao carrossel um controle com seta para baixo que alterna entre o carrossel compacto atual e uma lista completa de sugestões, mantendo os filtros por categoria.
 - [x] **Busca e filtros na biblioteca:** oferecer campo de busca textual e filtro por categoria na lista de itens salvos, para localizar itens em bibliotecas grandes.
+- [x] **Marca do Google no login:** exibir um símbolo do Google ao lado da ação de login.
+- [x] **Banner de baralho vazio clicável:** tocar no estado “Nenhum roteiro ativo no baralho” abre a criação de roteiro.
+- [x] **Fotos de perfil sociais:** devolver foto do Google/Facebook no login e usá-la no botão de perfil e no cabeçalho de Configurações. Exige sessão autenticada de um desses provedores.
+- [x] **Remover controles de captura simulada:** retirar os atalhos de teste da tela de inclusão de item.
+- [ ] **Padronizar espaçamentos em Configurações:** revisar e unificar a escala vertical entre títulos, textos e cartões.
+- [ ] **Idioma automático do sistema:** localizar toda a interface para espanhol e inglês; incluir francês e alemão se a cobertura for simples.
+- [ ] **Aceite de termos de uso:** obter o texto aprovado, registrar versão/data e aceite vinculado à conta no banco.
 - [ ] **Interação durante a animação do carrossel de roteiros:** a alteração recente não ficou a contento segundo o usuário. Retomar depois para avaliar alternativas de movimento e interação, sem considerar resolvido.
 - **Pronto quando:** o retorno da captura respeita a tela de origem e o tamanho do lote; resultados individuais podem ser abertos pelo banner ou automaticamente quando apropriado; itens recém-chegados da IA são reconhecíveis sem poluir os cards; sugestões e biblioteca continuam fáceis de percorrer e buscar.
 
@@ -188,7 +196,7 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** o app instalado aparece como “Simple Trip” com o novo ícone em ambos os sistemas.
 
 ### 3.6 Aparência e acessibilidade
-- [ ] **Tema escuro e preferência de aparência:** permitir acompanhar automaticamente a aparência do sistema ou escolher manualmente claro/escuro no perfil/configurações; persistir a escolha conforme o escopo de preferência definido para a conta/aparelho.
+- [x] **Tema escuro e preferência de aparência:** permitir seguir o sistema ou escolher claro/escuro em Configurações; persistir a escolha no estado da conta.
 - [ ] **Paleta acessível no tema escuro:** oferecer uma variante para daltonismo também quando o tema escuro estiver ativo, mantendo contraste e distinção dos estados.
 - **Pronto quando:** a aparência acompanha o sistema por padrão ou respeita a escolha manual, e a opção para daltonismo funciona nos temas claro e escuro.
 
@@ -199,8 +207,8 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** os arquivos podem ser consultados offline no aparelho e não são enviados à STA.Api; eventual cópia em nuvem depende de escolha clara do usuário.
 
 ### 3.8 Roteiros com múltiplos destinos
-- [ ] **Cadastrar percurso com várias paradas:** permitir informar destinos em sequência na criação e edição do roteiro, incluindo cidades, regiões, estados ou países e a repetição de uma parada, como uma cidade de início e retorno.
-- [ ] **Encontrar itens compatíveis com todo o percurso:** Auto Arrange deve consultar os dados de localização de todos os itens da biblioteca e considerar os que correspondem a qualquer parada do roteiro, incluindo itens prioritários globais e sugestões compatíveis.
+- [x] **Cadastrar percurso com várias paradas:** aceitar destinos em sequência separados por vírgula nos campos de criação e edição; o percurso permanece armazenado no campo de destino existente.
+- [x] **Encontrar itens compatíveis com todo o percurso:** a correspondência já compara a biblioteca global contra as partes separadas por vírgula, ponto e vírgula, barra ou pipe; Auto Arrange inclui prioridades globais e complementos compatíveis.
 - **Pronto quando:** um roteiro como Milão → Liubliana → Zagreb → Bratislava → Viena → Milão permite encontrar e organizar itens salvos para cada localidade, sem limitar a busca ao destino único atual.
 
 ### 3.9 Imagem de reconhecimento nos itens
@@ -209,8 +217,8 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** a miniatura é legível no tamanho do card, identifica o item com utilidade e não prejudica a leitura nem o desempenho da lista.
 
 ### 3.10 Ações e seleção na lista de itens de roteiro
-- [ ] **Definir ações da tela:** revisar os botões atuais “Novo roteiro” e “Incluir item” para distinguir claramente adicionar um item novo à biblioteca de adicionar itens selecionados ao roteiro marcado como favorito.
-- [ ] **Seleção múltipla por toque longo:** toque simples continua abrindo o item; tocar e segurar um item ativa seleção, e toques simples nos demais alternam o destaque/seleção múltipla.
+- [x] **Definir ações da tela:** na biblioteca, distinguir “Novo item salvo” de “Adicionar selecionados”; em seleção múltipla, a ação inclui itens no roteiro favorito.
+- [x] **Seleção múltipla por toque longo:** toque simples abre; toque longo ativa seleção e toques seguintes alternam destaque nos cards.
 - **Pronto quando:** a pessoa consegue abrir um item com um toque ou selecionar vários e adicioná-los ao roteiro favorito sem confundir essas ações.
 
 ### 3.11 Integração com Tabelog
@@ -219,6 +227,16 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [ ] **Preservar referência original:** guardar o link do restaurante no item e oferecer uma ação para abri-lo no Tabelog durante a viagem; permitir associar o resultado a um roteiro ou à biblioteca global.
 - [ ] **Avaliar acesso automatizado antes de adotar:** não depender inicialmente de scraping; qualquer leitura automática de páginas deve ser avaliada quanto à viabilidade, estabilidade e regras do serviço, com fallback para link e print fornecidos pelo usuário.
 - **Pronto quando:** a pessoa consegue enviar uma referência do Tabelog, revisar os dados extraídos e abrir a página original a partir do item salvo.
+
+### 3.12 App de transporte preferido
+- [x] **Escolher em Configurações:** salvar localmente preferência entre Uber, 99, Lyft e Cabify.
+- [x] **Usar a preferência ao abrir um local:** exibir o serviço selecionado primeiro e manter mapas e outros serviços disponíveis; falha de abertura recai para Google Maps.
+- **Pronto quando:** a preferência fica salva e o app de transporte selecionado é priorizado ao abrir o local de um item.
+
+### 3.13 Importar hospedagem por compartilhamento
+- [ ] **Receber link ou arquivo de serviços de hospedagem:** permitir compartilhar com o Simple Trip links, comprovantes ou arquivos de Booking.com, Decolar, trivago, Hoteis.com e serviços pertinentes; tratar o conteúdo recebido e permitir revisar os dados reconhecidos.
+- [ ] **Salvar como hospedagem no roteiro:** extrair quando disponíveis nome, endereço, datas, valores e demais dados úteis; nesta primeira versão, guardar os horários de check-in e check-out no campo Observações e preservar o link original quando fornecido.
+- **Pronto quando:** a pessoa consegue compartilhar uma reserva, conferir os dados e salvar a hospedagem como item do roteiro, com check-in/check-out visíveis nas observações.
 
 ---
 

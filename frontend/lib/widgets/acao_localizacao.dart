@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:frontend/main.dart';
+import 'package:frontend/services/preferencia_transporte_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class AcaoLocalizacao extends StatelessWidget {
@@ -20,6 +21,9 @@ class AcaoLocalizacao extends StatelessWidget {
   }
 
   Future<void> _abrir(BuildContext context) async {
+    final preferencia = PreferenciaTransporteService.instance;
+    await preferencia.carregar();
+    if (!context.mounted) return;
     final escolha = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: AppColors.cardSurface,
@@ -30,15 +34,26 @@ class AcaoLocalizacao extends StatelessWidget {
               padding: EdgeInsets.fromLTRB(20, 20, 20, 8),
               child: Text('Abrir localização com'),
             ),
-            for (final (id, label, icon) in [
-              ('google', 'Google Maps', Icons.map_outlined),
-              ('apple', 'Apple Maps', Icons.navigation_outlined),
-              ('waze', 'Waze', Icons.directions_car_outlined),
-              ('uber', 'Uber', Icons.local_taxi_outlined),
-            ])
+            for (final (id, label, icon)
+                in [
+                  ('google', 'Google Maps', Icons.map_outlined),
+                  ('apple', 'Apple Maps', Icons.navigation_outlined),
+                  ('waze', 'Waze', Icons.directions_car_outlined),
+                  ...AppTransporte.values.map(
+                    (app) => (app.name, app.rotulo, Icons.local_taxi_outlined),
+                  ),
+                ]..sort((a, b) {
+                  final idPreferido = preferencia.preferido.name;
+                  if (a.$1 == idPreferido) return -1;
+                  if (b.$1 == idPreferido) return 1;
+                  return 0;
+                }))
               ListTile(
                 leading: Icon(icon, color: AppColors.activePrimary),
                 title: Text(label),
+                subtitle: id == preferencia.preferido.name
+                    ? const Text('Preferido')
+                    : null,
                 onTap: () => Navigator.pop(context, id),
               ),
           ],
@@ -55,6 +70,9 @@ class AcaoLocalizacao extends StatelessWidget {
         'action': 'setPickup',
         'dropoff[formatted_address]': _consulta,
       }),
+      'noventaENove' => Uri.https('99app.com', '/'),
+      'lyft' => Uri.https('lyft.com', '/'),
+      'cabify' => Uri.https('cabify.com', '/'),
       _ => Uri.parse('https://www.google.com/maps/search/?api=1&query=$q'),
     };
     try {

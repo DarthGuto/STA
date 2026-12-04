@@ -88,6 +88,15 @@ class AppColors {
   static Color get activeHighlight => modoDaltonico ? cbHighlight : sunYellow;
 }
 
+enum ModoAparencia {
+  sistema('Seguir sistema'),
+  claro('Claro'),
+  escuro('Escuro');
+
+  const ModoAparencia(this.rotulo);
+  final String rotulo;
+}
+
 enum TipoAgendamentoItem { livre, dataFixa, janelaValidade }
 
 enum StatusPagamentoItem { gratuito, aguardandoPagamento, pago }
@@ -465,6 +474,21 @@ class StaApp extends StatelessWidget {
               surface: AppColors.backgroundCreme,
             ),
           ),
+          darkTheme: ThemeData(
+            useMaterial3: true,
+            brightness: Brightness.dark,
+            scaffoldBackgroundColor: const Color(0xFF101819),
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: AppColors.activePrimary,
+              brightness: Brightness.dark,
+              surface: const Color(0xFF101819),
+            ),
+          ),
+          themeMode: switch (StaAppState.instance.modoAparencia) {
+            ModoAparencia.sistema => ThemeMode.system,
+            ModoAparencia.claro => ThemeMode.light,
+            ModoAparencia.escuro => ThemeMode.dark,
+          },
           builder: (context, child) {
             return Column(
               children: [
@@ -2307,7 +2331,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                       fontSize: 16,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Destino (cidade, estado ou país)',
+                      hintText: 'Destinos em sequência, separados por vírgula',
                       hintStyle: TextStyle(
                         color: AppColors.textDark.withValues(alpha: 0.45),
                       ),
@@ -2497,43 +2521,52 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                               : roteiros.isEmpty
                               ? Center(
                                   key: const ValueKey('roteiros-vazios'),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(24),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.cardSurface,
+                                  child: Material(
+                                    color: AppColors.cardSurface,
+                                    borderRadius: BorderRadius.circular(28),
+                                    child: InkWell(
+                                      onTap: _abrirNovoRoteiroSheet,
                                       borderRadius: BorderRadius.circular(28),
-                                      border: Border.all(
-                                        color: AppColors.borderSubtle,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(24),
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            28,
+                                          ),
+                                          border: Border.all(
+                                            color: AppColors.borderSubtle,
+                                          ),
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.explore_off_outlined,
+                                              size: 40,
+                                              color: AppColors.activePrimary,
+                                            ),
+                                            const SizedBox(height: 12),
+                                            const Text(
+                                              'Nenhum roteiro ativo no baralho',
+                                              style: TextStyle(
+                                                color: AppColors.textDark,
+                                                fontSize: 18,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              'Crie um novo roteiro para começar. Seus itens individuais continuam salvos.',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                color: AppColors.textDark
+                                                    .withValues(alpha: 0.68),
+                                                fontSize: 14,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.explore_off_outlined,
-                                          size: 40,
-                                          color: AppColors.activePrimary,
-                                        ),
-                                        const SizedBox(height: 12),
-                                        const Text(
-                                          'Nenhum roteiro ativo no baralho',
-                                          style: TextStyle(
-                                            color: AppColors.textDark,
-                                            fontSize: 18,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          'Crie um novo roteiro para começar. Seus itens individuais continuam salvos.',
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            color: AppColors.textDark
-                                                .withValues(alpha: 0.68),
-                                            fontSize: 14,
-                                          ),
-                                        ),
-                                      ],
                                     ),
                                   ),
                                 )
@@ -2575,22 +2608,44 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                         children: [
                           Expanded(
                             child: _BottomActionButton(
-                              icon: Icons.add_rounded,
-                              label: 'Novo roteiro',
+                              icon: _mostrarItensSalvos
+                                  ? Icons.add_location_alt_outlined
+                                  : Icons.add_rounded,
+                              label: _mostrarItensSalvos
+                                  ? 'Novo item salvo'
+                                  : 'Novo roteiro',
                               backgroundColor: AppColors.cardSurface,
                               foregroundColor: AppColors.textDark,
                               borderColor: AppColors.borderSubtle,
-                              onTap: _abrirNovoRoteiroSheet,
+                              onTap: _mostrarItensSalvos
+                                  ? () => _abrirIncluirItem(null)
+                                  : _abrirNovoRoteiroSheet,
                             ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: _BottomActionButton(
-                              icon: Icons.add_location_alt_outlined,
-                              label: 'Incluir item',
+                              icon: _mostrarItensSalvos
+                                  ? Icons.playlist_add_rounded
+                                  : Icons.add_location_alt_outlined,
+                              label: _mostrarItensSalvos
+                                  ? 'Adicionar selecionados'
+                                  : 'Incluir item',
                               backgroundColor: AppColors.activeAction,
                               foregroundColor: AppColors.textDark,
-                              onTap: () => _abrirIncluirItem(roteiroAtual),
+                              onTap: () {
+                                if (_mostrarItensSalvos) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Mantenha um item pressionado para selecionar vários e adicioná-los ao roteiro favorito.',
+                                      ),
+                                    ),
+                                  );
+                                } else {
+                                  _abrirIncluirItem(roteiroAtual);
+                                }
+                              },
                             ),
                           ),
                         ],
@@ -2770,6 +2825,48 @@ class _ListaItensSalvos extends StatefulWidget {
 class _ListaItensSalvosState extends State<_ListaItensSalvos> {
   String _busca = '';
   CategoriaItem? _categoria;
+  final Set<String> _selecionados = {};
+  bool _modoSelecao = false;
+
+  void _alternarSelecao(ItemRoteiro item) {
+    setState(() {
+      if (!_selecionados.add(item.id)) _selecionados.remove(item.id);
+      _modoSelecao = _selecionados.isNotEmpty;
+    });
+  }
+
+  void _adicionarSelecionadosAoFavorito() {
+    final roteiros = StaAppState.instance.roteiros;
+    final favorito = roteiros
+        .where((roteiro) => roteiro.isFavorito)
+        .firstOrNull;
+    if (favorito == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Crie ou marque um roteiro como favorito primeiro.'),
+        ),
+      );
+      return;
+    }
+    final state = StaAppState.instance;
+    final itens = widget.itens
+        .where((item) => _selecionados.contains(item.id))
+        .toList();
+    for (final item in itens) {
+      state.incluirItemNoRoteiro(favorito.id, item);
+    }
+    setState(() {
+      _selecionados.clear();
+      _modoSelecao = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '${itens.length} itens adicionados a ${favorito.titulo}.',
+        ),
+      ),
+    );
+  }
 
   List<ItemRoteiro> get _itensFiltrados {
     final termo = _busca.trim().toLowerCase();
@@ -2799,7 +2896,9 @@ class _ListaItensSalvosState extends State<_ListaItensSalvos> {
             children: [
               Expanded(
                 child: Text(
-                  'Itens salvos (${itensFiltrados.length}/${widget.itens.length})',
+                  _modoSelecao
+                      ? '${_selecionados.length} selecionados'
+                      : 'Itens salvos (${itensFiltrados.length}/${widget.itens.length})',
                   style: const TextStyle(
                     color: AppColors.textDark,
                     fontSize: 18,
@@ -2807,6 +2906,15 @@ class _ListaItensSalvosState extends State<_ListaItensSalvos> {
                   ),
                 ),
               ),
+              if (_modoSelecao)
+                IconButton(
+                  tooltip: 'Cancelar seleção',
+                  onPressed: () => setState(() {
+                    _selecionados.clear();
+                    _modoSelecao = false;
+                  }),
+                  icon: const Icon(Icons.close_rounded),
+                ),
               PopupMenuButton<String>(
                 tooltip: 'Filtrar por categoria',
                 initialValue: _categoria?.name ?? '',
@@ -2857,6 +2965,36 @@ class _ListaItensSalvosState extends State<_ListaItensSalvos> {
             ],
           ),
         ),
+        if (_modoSelecao)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => setState(() {
+                      _selecionados
+                        ..clear()
+                        ..addAll(itensFiltrados.map((item) => item.id));
+                    }),
+                    icon: const Icon(Icons.select_all_rounded),
+                    label: const Text('Selecionar filtrados'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                    onPressed: _selecionados.isEmpty
+                        ? null
+                        : _adicionarSelecionadosAoFavorito,
+                    icon: const Icon(Icons.playlist_add_rounded),
+                    label: const Text('Adicionar ao favorito'),
+                  ),
+                ),
+              ],
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
           child: TextField(
@@ -2910,10 +3048,19 @@ class _ListaItensSalvosState extends State<_ListaItensSalvos> {
                 ),
                 itemBuilder: (context, index) => _ItemSalvoHomeCard(
                   item: itensFiltrados[index],
+                  selecionado: _selecionados.contains(itensFiltrados[index].id),
+                  modoSelecao: _modoSelecao,
                   novoDaIa: StaAppState.instance.itemFoiRecebidoDaIaENaoAberto(
                     itensFiltrados[index].id,
                   ),
-                  onTap: () => widget.onTapItem(itensFiltrados[index]),
+                  onTap: () {
+                    if (_modoSelecao) {
+                      _alternarSelecao(itensFiltrados[index]);
+                    } else {
+                      widget.onTapItem(itensFiltrados[index]);
+                    }
+                  },
+                  onLongPress: () => _alternarSelecao(itensFiltrados[index]),
                 ),
               );
             },
@@ -2927,12 +3074,18 @@ class _ListaItensSalvosState extends State<_ListaItensSalvos> {
 class _ItemSalvoHomeCard extends StatelessWidget {
   final ItemRoteiro item;
   final bool novoDaIa;
+  final bool selecionado;
+  final bool modoSelecao;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
 
   const _ItemSalvoHomeCard({
     required this.item,
     required this.novoDaIa,
+    required this.selecionado,
+    required this.modoSelecao,
     required this.onTap,
+    required this.onLongPress,
   });
 
   @override
@@ -2943,22 +3096,25 @@ class _ItemSalvoHomeCard extends StatelessWidget {
         ? item.bairroOuRegiao.trim()
         : item.localNome.trim();
     return Material(
-      color: novoDaIa
+      color: selecionado
+          ? AppColors.activePrimary.withValues(alpha: 0.16)
+          : novoDaIa
           ? AppColors.activeHighlight.withValues(alpha: 0.16)
           : AppColors.cardSurface,
       borderRadius: BorderRadius.circular(24),
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(24),
         child: Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: novoDaIa
+              color: selecionado || novoDaIa
                   ? AppColors.activePrimary
                   : AppColors.borderSubtle,
-              width: novoDaIa ? 2.2 : 1,
+              width: selecionado || novoDaIa ? 2.2 : 1,
             ),
             boxShadow: novoDaIa
                 ? [
@@ -3010,6 +3166,21 @@ class _ItemSalvoHomeCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                  if (selecionado) ...[
+                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.check_circle_rounded,
+                      color: AppColors.activePrimary,
+                      size: 20,
+                    ),
+                  ] else if (modoSelecao) ...[
+                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.radio_button_unchecked,
+                      color: AppColors.borderSubtle,
+                      size: 20,
+                    ),
+                  ],
                 ],
               ),
               const SizedBox(height: 11),
@@ -3849,9 +4020,13 @@ class _ProfileTopButtonState extends State<_ProfileTopButton> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: FilaAnaliseCapturasService.instance,
+      animation: Listenable.merge([
+        FilaAnaliseCapturasService.instance,
+        StaAuthService.instance,
+      ]),
       builder: (context, _) {
         final activePrimary = AppColors.activePrimary;
+        final avatarUrl = StaAuthService.instance.avatarUrl;
         final pendencias = FilaAnaliseCapturasService
             .instance
             .quantidadeItensRequerendoRevisao;
@@ -3889,11 +4064,25 @@ class _ProfileTopButtonState extends State<_ProfileTopButton> {
                 clipBehavior: Clip.none,
                 children: [
                   Center(
-                    child: Icon(
-                      Icons.person_outline_rounded,
-                      color: activePrimary,
-                      size: 24,
-                    ),
+                    child: avatarUrl != null && avatarUrl.isNotEmpty
+                        ? ClipOval(
+                            child: Image.network(
+                              avatarUrl,
+                              width: 44,
+                              height: 44,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Icon(
+                                Icons.person_outline_rounded,
+                                color: activePrimary,
+                                size: 24,
+                              ),
+                            ),
+                          )
+                        : Icon(
+                            Icons.person_outline_rounded,
+                            color: activePrimary,
+                            size: 24,
+                          ),
                   ),
                   if (pendencias > 0)
                     Positioned(

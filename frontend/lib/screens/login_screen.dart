@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:flutter/foundation.dart';
@@ -169,27 +172,34 @@ class _LoginScreenState extends State<LoginScreen> {
       _mensagemErro = null;
     });
     try {
+      final nonceBruto = await StaAuthService.instance
+          .solicitarNonceLoginFacebook();
+      final nonceParaMeta = sha256.convert(utf8.encode(nonceBruto)).toString();
       final resultado = await FacebookAuth.instance.login(
         permissions: const ['email', 'public_profile'],
         loginTracking: LoginTracking.enabled,
+        nonce: nonceParaMeta,
       );
-      if (resultado.status != LoginStatus.success ||
-          resultado.accessToken == null) {
+      final tokenSocial = resultado.accessToken;
+      if (resultado.status != LoginStatus.success || tokenSocial == null) {
         if (resultado.status == LoginStatus.cancelled) return;
-        throw const StaAuthException('O Facebook não concluiu a autenticação.');
-      }
-      final perfil = await FacebookAuth.instance.getUserData(
-        fields: 'name,email',
-      );
-      final email = perfil['email']?.toString().trim() ?? '';
-      if (email.isEmpty) {
-        throw const StaAuthException(
-          'O Facebook não forneceu um e-mail. Autorize o compartilhamento de e-mail ou use outro método de acesso.',
+        throw StaAuthException(
+          resultado.message ??
+              'O Facebook não concluiu a autenticação. Tente novamente.',
         );
       }
+      final String? accessToken;
+      final String? identityToken;
+      if (tokenSocial is LimitedToken) {
+        accessToken = null;
+        identityToken = tokenSocial.tokenString;
+      } else {
+        accessToken = tokenSocial.tokenString;
+        identityToken = null;
+      }
       final sessao = await StaAuthService.instance.entrarComFacebook(
-        accessToken: resultado.accessToken!.tokenString,
-        email: email,
+        accessToken: accessToken,
+        identityToken: identityToken,
       );
       if (mounted) widget.onAuthenticated(sessao);
     } on StaAuthException catch (erro) {
@@ -294,10 +304,13 @@ class _LoginScreenState extends State<LoginScreen> {
                             codigo: codigo.text,
                             novaSenha: novaSenha.text,
                           );
-                          if (dialogContext.mounted)
+                          if (dialogContext.mounted) {
                             Navigator.pop(dialogContext);
+                          }
                           if (mounted) {
                             setState(() => _mensagemErro = null);
+                          }
+                          if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                 content: Text(
@@ -413,10 +426,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           height: 50,
                           child: OutlinedButton.icon(
                             onPressed: _processando ? null : _entrarComGoogle,
-                            icon: const Icon(
-                              Icons.account_circle_outlined,
-                              size: 23,
-                            ),
+                            icon: const _GoogleLogo(),
                             label: const Text('Continuar com Google'),
                             style: OutlinedButton.styleFrom(
                               foregroundColor: _corTexto,
@@ -672,4 +682,24 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
+}
+
+class _GoogleLogo extends StatelessWidget {
+  const _GoogleLogo();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+    width: 23,
+    height: 23,
+    child: Center(
+      child: Text(
+        'G',
+        style: TextStyle(
+          color: Color(0xFF4285F4),
+          fontSize: 21,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    ),
+  );
 }

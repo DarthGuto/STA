@@ -114,6 +114,7 @@ class StaAppState extends ChangeNotifier {
   late List<RoteiroModel> _roteiros;
   final Map<String, DateTime?> _datasInicioPorRoteiro = {};
   bool _exibirDiaComData = false;
+  ModoAparencia _modoAparencia = ModoAparencia.sistema;
 
   ModoInclusaoPadrao _modoInclusaoPadrao = ModoInclusaoPadrao.camera;
   PerfilResolucaoCamera _perfilResolucaoCamera =
@@ -128,6 +129,15 @@ class StaAppState extends ChangeNotifier {
   String? _erroPersistencia;
 
   List<RoteiroModel> get roteiros => _roteiros;
+  ModoAparencia get modoAparencia => _modoAparencia;
+
+  void definirModoAparencia(ModoAparencia modo) {
+    if (_modoAparencia == modo) return;
+    _modoAparencia = modo;
+    _salvarEstadoPersistido();
+    notifyListeners();
+  }
+
   String? get erroPersistencia => _erroPersistencia;
   ModoInclusaoPadrao get modoInclusaoPadrao => _modoInclusaoPadrao;
   PerfilResolucaoCamera get perfilResolucaoCamera => _perfilResolucaoCamera;
@@ -347,6 +357,7 @@ class StaAppState extends ChangeNotifier {
       'politicaRedeEnvio': _politicaRedeEnvio.name,
       'moedaPreferida': _moedaPreferida.name,
       'modoDaltonico': AppColors.modoDaltonico,
+      'modoAparencia': _modoAparencia.name,
       'sugestoesGlobais': _sugestoesGlobais.map(itemParaJson).toList(),
       'standByCapturas': _standByCapturas.map(itemParaJson).toList(),
     });
@@ -715,6 +726,7 @@ class StaAppState extends ChangeNotifier {
     _datasInicioPorRoteiro.clear();
     _exibirDiaComData = false;
     _modoInclusaoPadrao = ModoInclusaoPadrao.camera;
+    _modoAparencia = ModoAparencia.sistema;
     _perfilResolucaoCamera = PerfilResolucaoCamera.padrao12Mp;
     _politicaRedeEnvio = PoliticaRedeEnvio.apenasWifi;
     _moedaPreferida = MoedaPreferida.usd;
@@ -822,6 +834,10 @@ class StaAppState extends ChangeNotifier {
       _modoInclusaoPadrao = ModoInclusaoPadrao.values.firstWhere(
         (m) => m.name == modoStr,
         orElse: () => ModoInclusaoPadrao.camera,
+      );
+      _modoAparencia = ModoAparencia.values.firstWhere(
+        (modo) => modo.name == decoded['modoAparencia'],
+        orElse: () => ModoAparencia.sistema,
       );
 
       final resStr = decoded['perfilResolucaoCamera']?.toString();

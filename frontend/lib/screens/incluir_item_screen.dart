@@ -282,7 +282,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     final mensagemAmbiente = kIsWeb
         ? 'Você pode selecionar uma imagem agora para passar pelo tratamento de IA e revisar na prévia, ou usar a inclusão manual.'
         : (_isMacOsDesktop
-              ? 'No macOS, a câmera nativa via image_picker não abre a câmera diretamente e abriria o seletor de pastas. Escolha um arquivo de imagem, use um atalho de teste ou vá para a inclusão manual.'
+              ? 'No macOS, a câmera nativa via image_picker não abre a câmera diretamente. Escolha um arquivo de imagem ou use a inclusão manual.'
               : 'A câmera nativa não está disponível neste ambiente. Você pode selecionar um arquivo ou preencher manualmente.');
 
     if (!mounted) return;
@@ -709,65 +709,6 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
             'Não foi possível analisar novamente. Tente outra vez.';
       });
     }
-  }
-
-  Future<void> _simularCaptura({
-    required String origem,
-    required CategoriaItem categoria,
-    required String nome,
-    required String subtitulo,
-    required String localNome,
-    required String bairro,
-    required double precoJpy,
-    required double precoBrl,
-    required String comentario,
-  }) async {
-    if (_processandoCaptura) return;
-    HapticFeedback.mediumImpact();
-    setState(() {
-      _processandoCaptura = true;
-      _statusProcessamento = 'Analisando captura...';
-      _itemCapturado = null;
-      _itensLoteCapturados = [];
-      _itensLoteSelecionados = {};
-      _avisoUltimaAnalise = null;
-      _limparImagemOriginalCapturada();
-    });
-
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    if (!mounted) return;
-
-    final item = ItemRoteiro(
-      id: 'cap-${DateTime.now().millisecondsSinceEpoch}',
-      roteiroId: _roteiroDestinoId,
-      categoria: categoria,
-      nome: nome,
-      subtitulo: subtitulo,
-      localNome: localNome,
-      bairroOuRegiao: bairro,
-      endereco: '',
-      latitude: 35.6895,
-      longitude: 139.6917,
-      diaPrevisto: 1,
-      horarioInicio: '12:30',
-      duracaoMinutos: 60,
-      precoEstimado: precoJpy,
-      moeda: precoJpy > 0 ? 'JPY' : 'BRL',
-      precoEmReais: precoBrl,
-      pagoAntecipadamente: false,
-      codigoReserva: 'CAPTURA-$origem',
-      status: 'Desejado',
-      prioridade: 1,
-      avaliacao: 4.8,
-      linkExterno: '',
-      tags: ['Digitalizado', origem, categoria.label],
-      comentario: comentario,
-    );
-
-    setState(() {
-      _processandoCaptura = false;
-      _itemCapturado = item;
-    });
   }
 
   void _descartarParaStandBy() {
@@ -1480,8 +1421,8 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                               _suportaCameraNativaImagePicker
                                   ? 'Toque no disparador para abrir\na câmera nativa do dispositivo'
                                   : (_isMacOsDesktop
-                                        ? 'Ambiente macOS: use Galeria/Arquivo,\nos atalhos ou a Inclusão manual'
-                                        : 'Ambiente Web/Desktop: use Galeria/Arquivo,\nos atalhos ou a Inclusão manual'),
+                                        ? 'Ambiente macOS: use Galeria/Arquivo\nou a Inclusão manual'
+                                        : 'Ambiente Web/Desktop: use Galeria/Arquivo\nou a Inclusão manual'),
                               textAlign: TextAlign.center,
                               style: const TextStyle(
                                 color: Colors.white,
@@ -1588,45 +1529,6 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                 ),
                               ),
                             ],
-                            const SizedBox(height: 22),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              alignment: WrapAlignment.center,
-                              children: [
-                                _PresetChip(
-                                  icon: Icons.ramen_dining_outlined,
-                                  label: 'Simular Café/Ramen',
-                                  onTap: () => _simularCaptura(
-                                    origem: 'CÂMERA',
-                                    categoria: CategoriaItem.gastronomia,
-                                    nome: 'Afuri Ramen Yuzu Shio',
-                                    subtitulo: 'Ramen leve com caldo cítrico de yuzu capturado da fachada',
-                                    localNome: 'AFURI Ebisu',
-                                    bairro: 'Shibuya-ku, Tóquio',
-                                    precoJpy: 1380,
-                                    precoBrl: 52,
-                                    comentario: 'Capturado pela câmera. Ótima opção para almoço leve.',
-                                  ),
-                                ),
-                                _PresetChip(
-                                  icon: Icons.train_outlined,
-                                  label: 'Simular Janela do Trem',
-                                  onTap: () => _simularCaptura(
-                                    origem: 'CÂMERA',
-                                    categoria: CategoriaItem.atracao,
-                                    nome: 'Mirante do Lago pela Linha Odakyu',
-                                    subtitulo: 'Registro rápido da janela do trem em movimento',
-                                    localNome: 'Trecho Hakone-Yumoto',
-                                    bairro: 'Kanagawa',
-                                    precoJpy: 0,
-                                    precoBrl: 0,
-                                    comentario:
-                                        'Foto tirada pela janela do trem.',
-                                  ),
-                                ),
-                              ],
-                            ),
                           ],
                         ],
                       ),
@@ -2849,50 +2751,6 @@ class _CameraSideControl extends StatelessWidget {
               label,
               style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.9),
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PresetChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  const _PresetChip({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedActionButton(
-      hoverZoom: 0.05,
-      pulse: 0.07,
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.20)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: AppColors.activeHighlight, size: 16),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: const TextStyle(
-                color: Colors.white,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
               ),
