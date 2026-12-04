@@ -58,17 +58,19 @@ enum FormatoCompartilhamento {
 
 class AppColors {
   static bool modoDaltonico = false;
+  static bool modoEscuro = false;
 
-  static const Color backgroundCreme = Color(0xFFF6F2E9);
-  static const Color tealPrimary = Color(0xFF0E6E78);
-  static const Color tealWaveLight = Color(0xFF3E9BA4);
-  static const Color tealWaveMedium = Color(0xFF1D7F89);
-  static const Color tealWaveDark = Color(0xFF0A565E);
-  static const Color coralAction = Color(0xFFFF6E4A);
-  static const Color sunYellow = Color(0xFFFFC94D);
-  static const Color textDark = Color(0xFF162628);
-  static const Color cardSurface = Color(0xFFFCF9F2);
-  static const Color borderSubtle = Color(0xFFE7DFD0);
+  // Paleta clara original.
+  static const Color claroFundo = Color(0xFFF6F2E9);
+  static const Color claroPrimaria = Color(0xFF0E6E78);
+  static const Color claroOndaLeve = Color(0xFF3E9BA4);
+  static const Color claroOndaMedia = Color(0xFF1D7F89);
+  static const Color claroOndaEscura = Color(0xFF0A565E);
+  static const Color claroAcao = Color(0xFFFF6E4A);
+  static const Color claroDestaque = Color(0xFFFFC94D);
+  static const Color claroTexto = Color(0xFF162628);
+  static const Color claroSuperficie = Color(0xFFFCF9F2);
+  static const Color claroBorda = Color(0xFFE7DFD0);
 
   // Paleta segura para daltonismo (Okabe-Ito / alto contraste azul & âmbar)
   static const Color cbPrimary = Color(0xFF005AB5);
@@ -78,14 +80,113 @@ class AppColors {
   static const Color cbAction = Color(0xFFE69F00);
   static const Color cbHighlight = Color(0xFFF0E442);
 
-  static Color get activePrimary => modoDaltonico ? cbPrimary : tealPrimary;
-  static Color get activeWaveDark => modoDaltonico ? cbWaveDark : tealWaveDark;
-  static Color get activeWaveMedium =>
-      modoDaltonico ? cbWaveMedium : tealWaveMedium;
-  static Color get activeWaveLight =>
-      modoDaltonico ? cbWaveLight : tealWaveLight;
-  static Color get activeAction => modoDaltonico ? cbAction : coralAction;
-  static Color get activeHighlight => modoDaltonico ? cbHighlight : sunYellow;
+  // Variações escuras: mantêm a identidade de cada paleta com contraste para
+  // texto, controles e estados de seleção.
+  static const Color escuroFundo = Color(0xFF101819);
+  static const Color escuroSuperficie = Color(0xFF1B292B);
+  static const Color escuroTexto = Color(0xFFF1F5F2);
+  static const Color escuroBorda = Color(0xFF3A4A4C);
+  static const Color escuroPrimaria = Color(0xFF66C7CF);
+  static const Color escuroOndaLeve = Color(0xFF4AAEB8);
+  static const Color escuroOndaMedia = Color(0xFF267D86);
+  static const Color escuroOndaEscura = Color(0xFF174C52);
+  static const Color escuroAcao = Color(0xFFFF8A70);
+  static const Color escuroDestaque = Color(0xFFE7BF4A);
+  static const Color cbEscuroFundo = Color(0xFF101923);
+  static const Color cbEscuroSuperficie = Color(0xFF1B2A38);
+  static const Color cbEscuroTexto = Color(0xFFF2F6FA);
+  static const Color cbEscuroBorda = Color(0xFF405467);
+  static const Color cbEscuroPrimaria = Color(0xFF69C5F2);
+  static const Color cbEscuroOndaLeve = Color(0xFF78C9F2);
+  static const Color cbEscuroOndaMedia = Color(0xFF287CB8);
+  static const Color cbEscuroOndaEscura = Color(0xFF17486C);
+  static const Color cbEscuroAcao = Color(0xFFF0A202);
+  static const Color cbEscuroDestaque = Color(0xFFFFD866);
+  static const Color escuroFundoDestaque = Color(0xFF37311D);
+  static const Color cbEscuroFundoDestaque = Color(0xFF3A311B);
+
+  static Color get backgroundCreme =>
+      modoEscuro ? (modoDaltonico ? cbEscuroFundo : escuroFundo) : claroFundo;
+  static Color get cardSurface => modoEscuro
+      ? (modoDaltonico ? cbEscuroSuperficie : escuroSuperficie)
+      : claroSuperficie;
+  static Color get textDark =>
+      modoEscuro ? (modoDaltonico ? cbEscuroTexto : escuroTexto) : claroTexto;
+  static Color get borderSubtle =>
+      modoEscuro ? (modoDaltonico ? cbEscuroBorda : escuroBorda) : claroBorda;
+  static Color get tealPrimary => modoEscuro
+      ? (modoDaltonico ? cbEscuroPrimaria : escuroPrimaria)
+      : (modoDaltonico ? cbPrimary : claroPrimaria);
+  static Color get tealWaveLight => modoEscuro
+      ? (modoDaltonico ? cbEscuroOndaLeve : escuroOndaLeve)
+      : (modoDaltonico ? cbWaveLight : claroOndaLeve);
+  static Color get tealWaveMedium => modoEscuro
+      ? (modoDaltonico ? cbEscuroOndaMedia : escuroOndaMedia)
+      : (modoDaltonico ? cbWaveMedium : claroOndaMedia);
+  static Color get tealWaveDark => modoEscuro
+      ? (modoDaltonico ? cbEscuroOndaEscura : escuroOndaEscura)
+      : (modoDaltonico ? cbWaveDark : claroOndaEscura);
+  static Color get coralAction => modoEscuro
+      ? (modoDaltonico ? cbEscuroAcao : escuroAcao)
+      : (modoDaltonico ? cbAction : claroAcao);
+  static Color get sunYellow => modoEscuro
+      ? (modoDaltonico ? cbEscuroDestaque : escuroDestaque)
+      : (modoDaltonico ? cbHighlight : claroDestaque);
+
+  static Color get activePrimary => tealPrimary;
+  static Color get activeWaveDark => tealWaveDark;
+  static Color get activeWaveMedium => tealWaveMedium;
+  static Color get activeWaveLight => tealWaveLight;
+  static Color get activeAction => coralAction;
+  static Color get activeHighlight => sunYellow;
+  static Color get activeHighlightSurface => modoEscuro
+      ? (modoDaltonico ? cbEscuroFundoDestaque : escuroFundoDestaque)
+      : activeHighlight.withValues(alpha: 0.22);
+  static Color get onActivePrimary => modoEscuro || modoDaltonico
+      ? (modoEscuro ? Colors.black : Colors.white)
+      : Colors.white;
+
+  static ColorScheme colorScheme(Brightness brightness) {
+    final escuro = brightness == Brightness.dark;
+    final fundo = escuro
+        ? (modoDaltonico ? cbEscuroFundo : AppColors.escuroFundo)
+        : claroFundo;
+    final superficie = escuro
+        ? (modoDaltonico ? cbEscuroSuperficie : AppColors.escuroSuperficie)
+        : claroSuperficie;
+    final texto = escuro
+        ? (modoDaltonico ? cbEscuroTexto : AppColors.escuroTexto)
+        : claroTexto;
+    final primaria = escuro
+        ? (modoDaltonico ? cbEscuroPrimaria : AppColors.escuroPrimaria)
+        : (modoDaltonico ? cbPrimary : claroPrimaria);
+    final acao = escuro
+        ? (modoDaltonico ? cbEscuroAcao : AppColors.escuroAcao)
+        : (modoDaltonico ? cbAction : claroAcao);
+    final borda = escuro
+        ? (modoDaltonico ? cbEscuroBorda : AppColors.escuroBorda)
+        : claroBorda;
+    return ColorScheme.fromSeed(
+      seedColor: primaria,
+      brightness: brightness,
+      surface: fundo,
+    ).copyWith(
+      primary: primaria,
+      onPrimary: escuro ? Colors.black : Colors.white,
+      secondary: acao,
+      onSecondary: escuro ? Colors.black : claroTexto,
+      surface: fundo,
+      onSurface: texto,
+      surfaceContainerLowest: fundo,
+      surfaceContainerLow: superficie,
+      surfaceContainer: superficie,
+      surfaceContainerHigh: superficie,
+      surfaceContainerHighest: superficie,
+      onSurfaceVariant: texto.withValues(alpha: 0.76),
+      outline: borda,
+      outlineVariant: borda,
+    );
+  }
 }
 
 enum ModoAparencia {
@@ -412,6 +513,45 @@ class ItemRoteiro {
   ]);
 }
 
+List<String> partesLocalizacaoItem(ItemRoteiro item) {
+  String normalizar(String texto) =>
+      texto.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+  final nomeNormalizado = normalizar(item.nome);
+  final partes = <String>[];
+  for (final campo in [item.endereco, item.localNome, item.bairroOuRegiao]) {
+    final valor = campo.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final normalizado = normalizar(valor);
+    final marcadorOrigem =
+        normalizado.startsWith('identificado via ') ||
+        normalizado == 'entrada manual' ||
+        normalizado.startsWith('file:') ||
+        normalizado.startsWith('blob:') ||
+        normalizado.startsWith('content:') ||
+        RegExp(r'\.(jpe?g|png|webp|heic)(?:[?#].*)?$').hasMatch(normalizado);
+    if (valor.isEmpty ||
+        normalizado == nomeNormalizado ||
+        marcadorOrigem ||
+        const {
+          'a confirmar',
+          'a definir',
+          'desconhecido',
+          'n/a',
+          'local não informado',
+        }.contains(normalizado) ||
+        partes.any((parte) => normalizar(parte) == normalizado)) {
+      continue;
+    }
+    partes.add(valor);
+  }
+  return partes;
+}
+
+String localizacaoItemLabel(
+  ItemRoteiro item, {
+  String quandoAusente = 'Local não informado',
+}) => partesLocalizacaoItem(item).firstOrNull ?? quandoAusente;
+
 class RoteiroModel {
   final String id;
   final String titulo;
@@ -435,12 +575,12 @@ class RoteiroModel {
     this.statusTag = 'Roteiro em planejamento',
     Color? corFundo,
     Color? corBase,
-    this.corOnda1 = AppColors.tealWaveDark,
-    this.corOnda2 = AppColors.tealWaveMedium,
-    this.corOnda3 = AppColors.tealWaveLight,
-    this.corSol = AppColors.sunYellow,
+    this.corOnda1 = AppColors.claroOndaEscura,
+    this.corOnda2 = AppColors.claroOndaMedia,
+    this.corOnda3 = AppColors.claroOndaLeve,
+    this.corSol = AppColors.claroDestaque,
     List<ItemRoteiro>? itens,
-  }) : corBase = corFundo ?? corBase ?? AppColors.tealPrimary,
+  }) : corBase = corFundo ?? corBase ?? AppColors.claroPrimaria,
        itens = itens ?? [];
 
   void atualizarDias(int novosDias) {
@@ -454,37 +594,108 @@ class RoteiroModel {
 
 final GlobalKey<NavigatorState> _staNavigatorKey = GlobalKey<NavigatorState>();
 
-class StaApp extends StatelessWidget {
+class StaApp extends StatefulWidget {
   const StaApp({super.key});
+
+  @override
+  State<StaApp> createState() => _StaAppState();
+}
+
+class _StaAppState extends State<StaApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() => setState(() {});
+
+  ThemeData _tema(Brightness brightness) {
+    final colors = AppColors.colorScheme(brightness);
+    return ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      scaffoldBackgroundColor: colors.surface,
+      colorScheme: colors,
+      textTheme: ThemeData(brightness: brightness).textTheme
+          .apply(bodyColor: colors.onSurface, displayColor: colors.onSurface),
+      chipTheme: ChipThemeData(
+        backgroundColor: colors.surfaceContainerLow,
+        selectedColor: colors.primary,
+        disabledColor: colors.surfaceContainerHigh,
+        labelStyle: TextStyle(color: colors.onSurface),
+        secondaryLabelStyle: TextStyle(color: colors.onPrimary),
+        checkmarkColor: colors.onPrimary,
+        side: BorderSide(color: colors.outline),
+        shape: const StadiumBorder(),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: colors.surfaceContainerHigh,
+        textStyle: TextStyle(color: colors.onSurface),
+      ),
+      dropdownMenuTheme: DropdownMenuThemeData(
+        textStyle: TextStyle(color: colors.onSurface),
+        menuStyle: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(colors.surfaceContainerHigh),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: colors.surfaceContainerLow,
+        titleTextStyle: TextStyle(
+          color: colors.onSurface,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+        ),
+        contentTextStyle: TextStyle(color: colors.onSurface),
+      ),
+      dividerTheme: DividerThemeData(color: colors.outlineVariant),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: colors.surfaceContainerLow,
+        labelStyle: TextStyle(color: colors.onSurfaceVariant),
+        hintStyle: TextStyle(color: colors.onSurfaceVariant),
+        enabledBorder: OutlineInputBorder(
+          borderSide: BorderSide(color: colors.outline),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderSide: BorderSide(color: colors.primary, width: 2),
+          borderRadius: BorderRadius.circular(14),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: StaAppState.instance,
       builder: (context, _) {
+        final modo = StaAppState.instance.modoAparencia;
+        final brilhoSistema =
+            WidgetsBinding.instance.platformDispatcher.platformBrightness;
+        AppColors.modoEscuro = switch (modo) {
+          ModoAparencia.sistema => brilhoSistema == Brightness.dark,
+          ModoAparencia.claro => false,
+          ModoAparencia.escuro => true,
+        };
         return MaterialApp(
           navigatorKey: _staNavigatorKey,
           title: 'Simple Trip',
           debugShowCheckedModeBanner: false,
-          theme: ThemeData(
-            useMaterial3: true,
-            scaffoldBackgroundColor: AppColors.backgroundCreme,
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: AppColors.activePrimary,
-              surface: AppColors.backgroundCreme,
-            ),
-          ),
-          darkTheme: ThemeData(
-            useMaterial3: true,
-            brightness: Brightness.dark,
-            scaffoldBackgroundColor: const Color(0xFF101819),
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: AppColors.activePrimary,
-              brightness: Brightness.dark,
-              surface: const Color(0xFF101819),
-            ),
-          ),
-          themeMode: switch (StaAppState.instance.modoAparencia) {
+          // As cores customizadas do app atualizam no mesmo frame da
+          // preferência. Evita misturar a paleta nova com o ThemeData antigo.
+          themeAnimationDuration: Duration.zero,
+          theme: _tema(Brightness.light),
+          darkTheme: _tema(Brightness.dark),
+          themeMode: switch (modo) {
             ModoAparencia.sistema => ThemeMode.system,
             ModoAparencia.claro => ThemeMode.light,
             ModoAparencia.escuro => ThemeMode.dark,
@@ -770,7 +981,7 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Criar novo roteiro',
                 style: TextStyle(
                   color: AppColors.textDark,
@@ -1050,7 +1261,7 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
                                 entrada.item.nome,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   color: AppColors.textDark,
                                   fontSize: 15,
                                   fontWeight: FontWeight.w700,
@@ -1085,7 +1296,7 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
                                   entrada.aviso!,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     color: AppColors.coralAction,
                                     fontSize: 11.5,
                                   ),
@@ -1470,7 +1681,7 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
         Icons.calendar_month_outlined,
         color: AppColors.activePrimary,
       ),
-      title: Text(titulo, style: const TextStyle(color: AppColors.textDark)),
+      title: Text(titulo, style: TextStyle(color: AppColors.textDark)),
       subtitle: Text(_formatarData(data)),
       trailing: const Icon(Icons.chevron_right_rounded),
       onTap: acao,
@@ -1484,7 +1695,7 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
       top: false,
       child: Container(
         constraints: BoxConstraints(maxHeight: alturaMaxima),
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: AppColors.cardSurface,
           borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
         ),
@@ -1519,7 +1730,7 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
               ),
               Text(
                 widget.item.nome,
-                style: const TextStyle(
+                style: TextStyle(
                   color: AppColors.textDark,
                   fontWeight: FontWeight.w700,
                 ),
@@ -1527,7 +1738,7 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
               const SizedBox(height: 8),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text(
+                title: Text(
                   'Vibe / Prioridade',
                   style: TextStyle(color: AppColors.textDark),
                 ),
@@ -1539,7 +1750,7 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
               ),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text(
+                title: Text(
                   'Precisa de ingresso ou reserva',
                   style: TextStyle(color: AppColors.textDark),
                 ),
@@ -1552,7 +1763,7 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
               if (_requerIngresso)
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text(
+                  title: Text(
                     'Já adquiri o ingresso/reserva',
                     style: TextStyle(color: AppColors.textDark),
                   ),
@@ -1561,7 +1772,7 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
                       setState(() => _ingressoAdquirido = valor),
                 ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 'Agendamento',
                 style: TextStyle(
                   color: AppColors.textDark,
@@ -1605,7 +1816,7 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
                     Icons.schedule_rounded,
                     color: AppColors.activePrimary,
                   ),
-                  title: const Text(
+                  title: Text(
                     'Horário de entrada/início',
                     style: TextStyle(color: AppColors.textDark),
                   ),
@@ -1630,7 +1841,7 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
                 const SizedBox(height: 4),
                 Text(
                   _erro!,
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: AppColors.coralAction,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1927,7 +2138,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                                           children: [
                                             Text(
                                               formato.titulo,
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 color: AppColors.textDark,
                                                 fontSize: 15,
                                                 fontWeight: FontWeight.w700,
@@ -2051,7 +2262,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                       children: [
                         Text(
                           'Preparado em ${formato.titulo}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: AppColors.textDark,
                             fontSize: 19,
                             fontWeight: FontWeight.w700,
@@ -2288,7 +2499,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                       ),
                     ),
                   ),
-                  const Text(
+                  Text(
                     'Novo roteiro',
                     style: TextStyle(
                       color: AppColors.textDark,
@@ -2301,10 +2512,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                   TextField(
                     controller: tituloController,
                     autofocus: true,
-                    style: const TextStyle(
-                      color: AppColors.textDark,
-                      fontSize: 16,
-                    ),
+                    style: TextStyle(color: AppColors.textDark, fontSize: 16),
                     decoration: InputDecoration(
                       hintText: 'Ex: Hokkaido no Inverno',
                       hintStyle: TextStyle(
@@ -2326,10 +2534,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                   TextField(
                     controller: destinoController,
                     textCapitalization: TextCapitalization.words,
-                    style: const TextStyle(
-                      color: AppColors.textDark,
-                      fontSize: 16,
-                    ),
+                    style: TextStyle(color: AppColors.textDark, fontSize: 16),
                     decoration: InputDecoration(
                       hintText: 'Destinos em sequência, separados por vírgula',
                       hintStyle: TextStyle(
@@ -2351,7 +2556,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
+                      Text(
                         'Duração',
                         style: TextStyle(
                           color: AppColors.textDark,
@@ -2371,7 +2576,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                             padding: const EdgeInsets.symmetric(horizontal: 14),
                             child: Text(
                               '$diasSelecionados ${diasSelecionados == 1 ? 'dia' : 'dias'}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 color: AppColors.textDark,
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -2546,7 +2751,7 @@ class _HomeRoteirosScreenState extends State<HomeRoteirosScreen> {
                                               color: AppColors.activePrimary,
                                             ),
                                             const SizedBox(height: 12),
-                                            const Text(
+                                            Text(
                                               'Nenhum roteiro ativo no baralho',
                                               style: TextStyle(
                                                 color: AppColors.textDark,
@@ -2675,9 +2880,7 @@ class _AlternarVisaoInicial extends StatelessWidget {
       message: 'Ver $destino',
       child: Material(
         color: AppColors.cardSurface,
-        shape: CircleBorder(
-          side: const BorderSide(color: AppColors.borderSubtle),
-        ),
+        shape: CircleBorder(side: BorderSide(color: AppColors.borderSubtle)),
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: onTap,
@@ -2755,7 +2958,7 @@ class _EstadoVazioItensSalvos extends StatelessWidget {
                             color: AppColors.activePrimary,
                           ),
                           const SizedBox(height: 18),
-                          const Text(
+                          Text(
                             'Suas ideias de viagem começam aqui',
                             textAlign: TextAlign.center,
                             style: TextStyle(
@@ -2780,7 +2983,7 @@ class _EstadoVazioItensSalvos extends StatelessWidget {
                               color: AppColors.activeAction,
                               borderRadius: BorderRadius.circular(18),
                             ),
-                            child: const Padding(
+                            child: Padding(
                               padding: EdgeInsets.symmetric(
                                 horizontal: 22,
                                 vertical: 13,
@@ -2899,7 +3102,7 @@ class _ListaItensSalvosState extends State<_ListaItensSalvos> {
                   _modoSelecao
                       ? '${_selecionados.length} selecionados'
                       : 'Itens salvos (${itensFiltrados.length}/${widget.itens.length})',
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: AppColors.textDark,
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
@@ -3090,11 +3293,7 @@ class _ItemSalvoHomeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final local = item.endereco.trim().isNotEmpty
-        ? item.endereco.trim()
-        : item.bairroOuRegiao.trim().isNotEmpty
-        ? item.bairroOuRegiao.trim()
-        : item.localNome.trim();
+    final local = partesLocalizacaoItem(item).firstOrNull ?? '';
     return Material(
       color: selecionado
           ? AppColors.activePrimary.withValues(alpha: 0.16)
@@ -3157,7 +3356,7 @@ class _ItemSalvoHomeCard extends StatelessWidget {
                         ),
                         borderRadius: BorderRadius.circular(999),
                       ),
-                      child: const Text(
+                      child: Text(
                         'Imprescindível',
                         style: TextStyle(
                           color: AppColors.textDark,
@@ -3188,7 +3387,7 @@ class _ItemSalvoHomeCard extends StatelessWidget {
                 item.nome,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   color: AppColors.textDark,
                   fontSize: 17,
                   fontWeight: FontWeight.w700,

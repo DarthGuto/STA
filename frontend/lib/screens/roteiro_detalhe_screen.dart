@@ -107,33 +107,13 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
     _avisoRodapeTimer?.cancel();
     setState(() => _avisoRodape = mensagem);
     // O rodapé entra enquanto o aviso sai: fade cruzado sem intervalo vazio.
-    _avisoRodapeTimer = Timer(const Duration(milliseconds: 2200), () {
+    _avisoRodapeTimer = Timer(const Duration(milliseconds: 3000), () {
       if (mounted) setState(() => _avisoRodape = null);
     });
   }
 
-  bool _textoEhMarcadorOrigem(String texto) {
-    final normalizado = texto.trim().toLowerCase();
-    return normalizado.startsWith('identificado via ') ||
-        normalizado == 'entrada manual' ||
-        normalizado.startsWith('file:') ||
-        normalizado.startsWith('blob:') ||
-        normalizado.startsWith('content:') ||
-        RegExp(r'\.(jpe?g|png|webp|heic)(?:[?#].*)?$').hasMatch(normalizado);
-  }
-
   String _localVisivel(ItemRoteiro item) {
-    final endereco = item.endereco.trim();
-    if (endereco.isNotEmpty && !_textoEhMarcadorOrigem(endereco)) {
-      return endereco;
-    }
-    final nomeLocal = item.localNome.trim();
-    if (nomeLocal.isNotEmpty && !_textoEhMarcadorOrigem(nomeLocal)) {
-      return nomeLocal;
-    }
-    return item.bairroOuRegiao.trim().isNotEmpty
-        ? item.bairroOuRegiao.trim()
-        : item.nome;
+    return localizacaoItemLabel(item, quandoAusente: '');
   }
 
   List<ItemRoteiro> get _itensFiltrados {
@@ -243,7 +223,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Data de início da viagem',
                 style: TextStyle(
                   color: AppColors.textDark,
@@ -339,16 +319,10 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
     final mensagem = resultado.prioritarios + resultado.complementares == 0
         ? 'Não encontrei novos itens salvos compatíveis com ${widget.roteiro.destino}.'
         : '${resultado.prioritarios} imprescindíveis incluídos e ${resultado.complementares} itens adicionados para preencher o roteiro.';
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          resultado.foraDaCapacidade > 0
-              ? '$mensagem ${resultado.foraDaCapacidade} itens excedem a capacidade diária estimada.'
-              : mensagem,
-        ),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.tealWaveDark,
-      ),
+    _mostrarAvisoRodape(
+      resultado.foraDaCapacidade > 0
+          ? '$mensagem ${resultado.foraDaCapacidade} itens excedem a capacidade diária estimada.'
+          : mensagem,
     );
   }
 
@@ -612,7 +586,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: AppColors.borderSubtle),
+          borderSide: BorderSide(color: AppColors.borderSubtle),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
@@ -629,7 +603,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
     enabledBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(16),
-      borderSide: const BorderSide(color: AppColors.borderSubtle),
+      borderSide: BorderSide(color: AppColors.borderSubtle),
     ),
     focusedBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(16),
@@ -804,7 +778,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                     widget.roteiro.titulo,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       color: AppColors.textDark,
                                       fontSize: 22,
                                       fontWeight: FontWeight.w700,
@@ -917,7 +891,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                 Icons.calendar_today_rounded,
                                 size: 15,
                                 color: dataInicio != null
-                                    ? Colors.white
+                                    ? AppColors.onActivePrimary
                                     : AppColors.activePrimary,
                               ),
                               const SizedBox(width: 6),
@@ -927,7 +901,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                     : 'Data',
                                 style: TextStyle(
                                   color: dataInicio != null
-                                      ? Colors.white
+                                      ? AppColors.onActivePrimary
                                       : AppColors.activePrimary,
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w700,
@@ -957,7 +931,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                           child: TextField(
                             controller: _buscaController,
                             onChanged: (v) => setState(() => _busca = v),
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: AppColors.textDark,
                               fontSize: 14,
                             ),
@@ -1037,7 +1011,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                               label,
                               style: TextStyle(
                                 color: selected
-                                    ? Colors.white
+                                    ? AppColors.onActivePrimary
                                     : AppColors.textDark,
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
@@ -1092,7 +1066,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                     margin: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: AppColors.activeHighlight.withValues(alpha: 0.22),
+                      color: AppColors.activeHighlightSurface,
                       borderRadius: BorderRadius.circular(18),
                       border: Border.all(
                         color: AppColors.activeHighlight.withValues(
@@ -1105,7 +1079,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                       children: [
                         Row(
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.auto_awesome_rounded,
                               size: 16,
                               color: AppColors.textDark,
@@ -1114,7 +1088,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                             Expanded(
                               child: Text(
                                 'Sugestões salvas (${sugestoesVisiveis.length})',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   color: AppColors.textDark,
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w700,
@@ -1178,7 +1152,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                         const SizedBox(width: 5),
                                         Text(
                                           sug.nome,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             color: AppColors.textDark,
                                             fontSize: 12,
                                             fontWeight: FontWeight.w600,
@@ -1238,11 +1212,20 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                     sug.nome,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: AppColors.textDark,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                   subtitle: Text(
                                     '${sug.categoria.label} · ${sug.bairroOuRegiao}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: AppColors.textDark.withValues(
+                                        alpha: 0.76,
+                                      ),
+                                    ),
                                   ),
                                   onTap: () => _incluirSugestaoNoRoteiro(sug),
                                   trailing: IconButton(
@@ -1285,7 +1268,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                   ),
                                 ),
                                 const SizedBox(height: 12),
-                                const Text(
+                                Text(
                                   'Nenhum item encontrado',
                                   style: TextStyle(
                                     color: AppColors.textDark,
@@ -1353,7 +1336,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                       ),
                       child: Text(
                         _avisoRodape!,
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: AppColors.cardSurface,
                           fontSize: 16,
                           fontWeight: FontWeight.w500,
@@ -1390,7 +1373,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                   moeda.formatarValor(
                                     _resumoTotalNaMoedaPreferida.total,
                                   ),
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     color: AppColors.textDark,
                                     fontSize: 19,
                                     fontWeight: FontWeight.w700,
@@ -1410,7 +1393,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                 color: AppColors.activeAction,
                                 borderRadius: BorderRadius.circular(18),
                               ),
-                              child: const Row(
+                              child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(
@@ -1481,6 +1464,10 @@ class _ItemRoteiroCard extends StatelessWidget {
     required this.onTap,
   });
 
+  String _localParaCard() {
+    return localizacaoItemLabel(item);
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedActionButton(
@@ -1513,8 +1500,8 @@ class _ItemRoteiroCard extends StatelessWidget {
                   ),
                   child: Text(
                     '$etiquetaDia · ${item.horarioInicio}',
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: AppColors.onActivePrimary,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
                     ),
@@ -1568,7 +1555,7 @@ class _ItemRoteiroCard extends StatelessWidget {
             const SizedBox(height: 10),
             Text(
               item.nome,
-              style: const TextStyle(
+              style: TextStyle(
                 color: AppColors.textDark,
                 fontSize: 17,
                 fontWeight: FontWeight.w700,
@@ -1599,7 +1586,7 @@ class _ItemRoteiroCard extends StatelessWidget {
                   child: AcaoLocalizacao(
                     item: item,
                     child: Text(
-                      item.bairroOuRegiao,
+                      _localParaCard(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1620,7 +1607,7 @@ class _ItemRoteiroCard extends StatelessWidget {
                 ),
                 Text(
                   precoFormatado,
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: AppColors.textDark,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
@@ -1661,10 +1648,10 @@ class _CategoryPill extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
-          color: selected ? AppColors.textDark : AppColors.cardSurface,
+          color: selected ? AppColors.activePrimary : AppColors.cardSurface,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: selected ? AppColors.textDark : AppColors.borderSubtle,
+            color: selected ? AppColors.activePrimary : AppColors.borderSubtle,
           ),
         ),
         child: Row(
@@ -1673,13 +1660,17 @@ class _CategoryPill extends StatelessWidget {
             Icon(
               icon,
               size: 15,
-              color: selected ? Colors.white : AppColors.activePrimary,
+              color: selected
+                  ? AppColors.onActivePrimary
+                  : AppColors.activePrimary,
             ),
             const SizedBox(width: 6),
             Text(
               label,
               style: TextStyle(
-                color: selected ? Colors.white : AppColors.textDark,
+                color: selected
+                    ? AppColors.onActivePrimary
+                    : AppColors.textDark,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
               ),

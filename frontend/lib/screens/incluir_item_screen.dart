@@ -313,7 +313,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
               ),
               Text(
                 tituloAmbiente,
-                style: const TextStyle(
+                style: TextStyle(
                   color: AppColors.textDark,
                   fontSize: 19,
                   fontWeight: FontWeight.w700,
@@ -359,7 +359,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.textDark,
-                    side: const BorderSide(color: AppColors.borderSubtle),
+                    side: BorderSide(color: AppColors.borderSubtle),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16),
                     ),
@@ -823,7 +823,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                           size: 22,
                         ),
                         const SizedBox(width: 8),
-                        const Expanded(
+                        Expanded(
                           child: Text(
                             'Capturas em Stand-by',
                             style: TextStyle(
@@ -894,7 +894,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                           item.nome,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             color: AppColors.textDark,
                                             fontSize: 15,
                                             fontWeight: FontWeight.w700,
@@ -1170,7 +1170,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
       certeza: _certezaManual,
       requerIngresso: _requerIngressoManual,
       prioridade: 1,
-      avaliacao: 4.8,
+      avaliacao: 0,
       linkExterno: '',
       tags: [
         'Manual',
@@ -1497,7 +1497,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                                 color: AppColors.activeAction,
                                                 shape: BoxShape.circle,
                                               ),
-                                              child: const Icon(
+                                              child: Icon(
                                                 Icons.close_rounded,
                                                 size: 15,
                                                 color: AppColors.textDark,
@@ -1630,7 +1630,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                           color: AppColors.activeAction,
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.camera_alt_rounded,
                           color: AppColors.textDark,
                           size: 32,
@@ -1689,7 +1689,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Inclusão manual',
                       style: TextStyle(
@@ -1878,7 +1878,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                             size: 20,
                           ),
                           const SizedBox(width: 10),
-                          const Expanded(
+                          Expanded(
                             child: Text(
                               'Dia inteiro?',
                               style: TextStyle(
@@ -1908,7 +1908,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                       const SizedBox(height: 10),
                       Row(
                         children: [
-                          const Text(
+                          Text(
                             'Duração:',
                             style: TextStyle(
                               color: AppColors.textDark,
@@ -1997,21 +1997,24 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Vibe / Prioridade'),
-                      value: _certezaManual,
-                      onChanged: (v) => setState(() => _certezaManual = v),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Precisa de ingresso'),
-                      value: _requerIngressoManual,
-                      onChanged: (v) =>
-                          setState(() => _requerIngressoManual = v),
+                    _OpcaoDestaqueManual(
+                      titulo: 'Vibe / Prioridade',
+                      selecionado: _certezaManual,
+                      icone: Icons.auto_awesome_rounded,
+                      onTap: () =>
+                          setState(() => _certezaManual = !_certezaManual),
                     ),
                     const SizedBox(height: 8),
-                    const Text(
+                    _OpcaoDestaqueManual(
+                      titulo: 'Precisa de ingresso',
+                      selecionado: _requerIngressoManual,
+                      icone: Icons.confirmation_num_outlined,
+                      onTap: () => setState(
+                        () => _requerIngressoManual = !_requerIngressoManual,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
                       'Roteiro de destino (ou salve só como sugestão)',
                       style: TextStyle(
                         color: AppColors.textDark,
@@ -2073,7 +2076,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(color: AppColors.borderSubtle),
                         ),
-                        child: const Center(
+                        child: Center(
                           child: Text(
                             'Só sugestão',
                             style: TextStyle(
@@ -2104,7 +2107,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                                 : 'Incluir em ${destino.titulo}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: AppColors.textDark,
                               fontSize: 14.5,
                               fontWeight: FontWeight.w700,
@@ -2271,7 +2274,7 @@ class _CardLoteCaptura extends StatelessWidget {
                             entrada.item.nome,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: AppColors.textDark,
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
@@ -2557,7 +2560,7 @@ class _CardPosCaptura extends StatelessWidget {
             item.nome,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
+            style: TextStyle(
               color: AppColors.textDark,
               fontSize: 16.5,
               fontWeight: FontWeight.w700,
@@ -2636,7 +2639,7 @@ class _CardPosCaptura extends StatelessWidget {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: AppColors.borderSubtle),
                     ),
-                    child: const Center(
+                    child: Center(
                       child: Text(
                         'Só sugestão',
                         style: TextStyle(
@@ -2669,7 +2672,7 @@ class _CardPosCaptura extends StatelessWidget {
                                   : 'Incluir em ${destino.titulo}'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: AppColors.textDark,
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
@@ -2682,6 +2685,71 @@ class _CardPosCaptura extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _OpcaoDestaqueManual extends StatelessWidget {
+  final String titulo;
+  final bool selecionado;
+  final IconData icone;
+  final VoidCallback onTap;
+
+  const _OpcaoDestaqueManual({
+    required this.titulo,
+    required this.selecionado,
+    required this.icone,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cor = selecionado ? AppColors.activePrimary : AppColors.borderSubtle;
+    return Semantics(
+      button: true,
+      selected: selecionado,
+      label: titulo,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              color: selecionado
+                  ? AppColors.activeHighlightSurface
+                  : AppColors.cardSurface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: cor, width: selecionado ? 2 : 1),
+            ),
+            child: Row(
+              children: [
+                Icon(icone, color: AppColors.activePrimary),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    titulo,
+                    style: TextStyle(
+                      color: AppColors.textDark,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Icon(
+                  selecionado
+                      ? Icons.check_circle_rounded
+                      : Icons.circle_outlined,
+                  color: selecionado
+                      ? AppColors.activePrimary
+                      : AppColors.borderSubtle,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

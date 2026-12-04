@@ -36,22 +36,7 @@ class _ItemDetalheSheetState extends State<ItemDetalheSheet> {
   }
 
   String _local(ItemRoteiro item) {
-    final endereco = item.endereco.trim();
-    if (endereco.isNotEmpty && !_marcador(endereco)) return endereco;
-    final nome = item.localNome.trim();
-    if (nome.isNotEmpty && !_marcador(nome)) return nome;
-    return item.bairroOuRegiao.trim().isNotEmpty
-        ? item.bairroOuRegiao.trim()
-        : item.nome;
-  }
-
-  bool _marcador(String texto) {
-    final t = texto.toLowerCase().trim();
-    return t.startsWith('identificado via ') ||
-        t == 'entrada manual' ||
-        t.startsWith('file:') ||
-        t.startsWith('blob:') ||
-        RegExp(r'\.(jpe?g|png|webp|heic)(?:[?#].*)?$').hasMatch(t);
+    return localizacaoItemLabel(item);
   }
 
   IconData? _origem(ItemRoteiro item) {
@@ -178,7 +163,7 @@ class _ItemDetalheSheetState extends State<ItemDetalheSheet> {
                                 const SizedBox(width: 6),
                                 Text(
                                   item.categoria.label,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     color: AppColors.tealPrimary,
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w600,
@@ -230,23 +215,9 @@ class _ItemDetalheSheetState extends State<ItemDetalheSheet> {
                     IconButton(
                       tooltip: 'Editar item',
                       onPressed: widget.onEditar,
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.edit_outlined,
                         color: AppColors.tealPrimary,
-                      ),
-                    ),
-                    const Icon(
-                      Icons.star_rounded,
-                      color: AppColors.sunYellow,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 3),
-                    Text(
-                      item.avaliacao.toStringAsFixed(1),
-                      style: const TextStyle(
-                        color: AppColors.textDark,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
                       ),
                     ),
                   ],
@@ -254,7 +225,7 @@ class _ItemDetalheSheetState extends State<ItemDetalheSheet> {
                 const SizedBox(height: 14),
                 Text(
                   item.nome,
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: AppColors.textDark,
                     fontSize: 22,
                     fontWeight: FontWeight.w700,
@@ -381,7 +352,7 @@ class _ItemDetalheSheetState extends State<ItemDetalheSheet> {
                             color: AppColors.coralAction.withValues(alpha: .2),
                             borderRadius: BorderRadius.circular(16),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.delete_outline_rounded,
                             color: AppColors.textDark,
                           ),
@@ -415,7 +386,7 @@ class _InfoLinha extends StatelessWidget {
       Expanded(
         child: Text(
           text,
-          style: const TextStyle(color: AppColors.textDark, fontSize: 15.5),
+          style: TextStyle(color: AppColors.textDark, fontSize: 15.5),
         ),
       ),
     ],

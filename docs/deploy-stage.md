@@ -31,15 +31,14 @@ A API grava imagens de análises pendentes no sistema de arquivos local do conta
 
    Um banco novo não contém automaticamente os usuários nem os dados do PostgreSQL local. Para continuar usando a conta atual, o banco local de desenvolvimento também precisará ser exportado e importado para este branch stage; até essa cópia, será necessário criar uma conta de teste no stage.
 
-6. Use a URL HTTPS `onrender.com` da API stage na compilação Flutter:
+6. Mantenha, localmente e fora do Git, `frontend/google-oauth-stage.json` com `STA_API_BASE_URL`, `FACEBOOK_APP_ID`, `GOOGLE_SERVER_CLIENT_ID` e `GOOGLE_IOS_CLIENT_ID`. Para iOS, mantenha também `frontend/ios/Flutter/OAuthProviders.xcconfig` preenchido a partir do arquivo `.example`, incluindo o Client Token do Facebook e o reversed client ID do Google. Compile com o arquivo de defines para não gerar um app em que os logins sociais apareçam desconfigurados:
 
    ```sh
    cd frontend
-   flutter build ios --release \
-     --dart-define=STA_API_BASE_URL=https://URL-DA-API-STAGE
+   flutter build ios --release --dart-define-from-file=google-oauth-stage.json
    ```
 
-   Para Android, use o mesmo `--dart-define` com o build Android.
+   Para Android, use o mesmo `--dart-define-from-file` no build Android e configure os dados nativos do Facebook em `android/local.properties`.
 
 O iOS/Android agora falha com uma mensagem clara quando a URL não foi incluída na build, em vez de tentar conectar ao `localhost` do próprio aparelho.
 

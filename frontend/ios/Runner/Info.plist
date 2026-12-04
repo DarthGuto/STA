@@ -43,6 +43,11 @@
 	<array>
 		<string>fbapi</string>
 		<string>fb-messenger-share-api</string>
+		<string>uber</string>
+		<string>taxis99</string>
+		<string>lyft</string>
+		<string>cabify</string>
+		<string>waze</string>
 	</array>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>

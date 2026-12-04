@@ -258,7 +258,7 @@ class StaAppState extends ChangeNotifier {
       codigoReserva: (json['codigoReserva'] ?? '').toString(),
       status: (json['status'] ?? 'Desejado').toString(),
       prioridade: (json['prioridade'] as num?)?.toInt() ?? 1,
-      avaliacao: (json['avaliacao'] as num?)?.toDouble() ?? 4.5,
+      avaliacao: (json['avaliacao'] as num?)?.toDouble() ?? 0,
       linkExterno: (json['linkExterno'] ?? '').toString(),
       tags: tags,
       comentario: (json['comentario'] ?? '').toString(),

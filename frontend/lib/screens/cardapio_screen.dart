@@ -417,7 +417,7 @@ class _CardapioScreenState extends State<CardapioScreen> {
                     const SizedBox(height: 12),
                     Text(
                       _erro!,
-                      style: const TextStyle(color: AppColors.coralAction),
+                      style: TextStyle(color: AppColors.coralAction),
                     ),
                   ],
                   if (analysis != null) ...[
@@ -542,7 +542,7 @@ class _CardapioScreenState extends State<CardapioScreen> {
             if (dish.alertas.isNotEmpty)
               Text(
                 'Atenção: ${dish.alertas.join(', ')}',
-                style: const TextStyle(
+                style: TextStyle(
                   color: AppColors.coralAction,
                   fontWeight: FontWeight.w600,
                 ),
@@ -550,7 +550,7 @@ class _CardapioScreenState extends State<CardapioScreen> {
             if (dish.motivoRevisao?.trim().isNotEmpty == true)
               Text(
                 'Conferir: ${dish.motivoRevisao}',
-                style: const TextStyle(color: AppColors.coralAction),
+                style: TextStyle(color: AppColors.coralAction),
               ),
             Align(
               alignment: Alignment.centerRight,

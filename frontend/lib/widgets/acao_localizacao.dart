@@ -13,11 +13,7 @@ class AcaoLocalizacao extends StatelessWidget {
     if (item.latitude != 0 || item.longitude != 0) {
       return '${item.latitude},${item.longitude}';
     }
-    return [
-      item.endereco,
-      item.localNome,
-      item.bairroOuRegiao,
-    ].where((parte) => parte.trim().isNotEmpty).join(', ');
+    return partesLocalizacaoItem(item).join(', ');
   }
 
   Future<void> _abrir(BuildContext context) async {
@@ -30,30 +26,33 @@ class AcaoLocalizacao extends StatelessWidget {
       builder: (context) => SafeArea(
         child: Wrap(
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 20, 20, 8),
-              child: Text('Abrir localização com'),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+              child: Text(
+                'Abrir localização com',
+                style: TextStyle(
+                  color: AppColors.textDark,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
-            for (final (id, label, icon)
-                in [
-                  ('google', 'Google Maps', Icons.map_outlined),
-                  ('apple', 'Apple Maps', Icons.navigation_outlined),
-                  ('waze', 'Waze', Icons.directions_car_outlined),
-                  ...AppTransporte.values.map(
-                    (app) => (app.name, app.rotulo, Icons.local_taxi_outlined),
-                  ),
-                ]..sort((a, b) {
-                  final idPreferido = preferencia.preferido.name;
-                  if (a.$1 == idPreferido) return -1;
-                  if (b.$1 == idPreferido) return 1;
-                  return 0;
-                }))
+            for (final (id, label, icon) in [
+              (
+                'mapa:${preferencia.mapaPreferido.name}',
+                preferencia.mapaPreferido.rotulo,
+                Icons.map_outlined,
+              ),
+              (
+                'transporte:${preferencia.preferido.name}',
+                preferencia.preferido.rotulo,
+                Icons.local_taxi_outlined,
+              ),
+            ])
               ListTile(
                 leading: Icon(icon, color: AppColors.activePrimary),
                 title: Text(label),
-                subtitle: id == preferencia.preferido.name
-                    ? const Text('Preferido')
-                    : null,
+                subtitle: Text(id.startsWith('mapa:') ? 'Mapa' : 'Transporte'),
                 onTap: () => Navigator.pop(context, id),
               ),
           ],
@@ -63,25 +62,28 @@ class AcaoLocalizacao extends StatelessWidget {
     if (escolha == null || !context.mounted) return;
 
     final q = Uri.encodeComponent(_consulta);
+    final mapaPreferido = switch (preferencia.mapaPreferido) {
+      AppMapa.apple => Uri.parse('https://maps.apple.com/?q=$q'),
+      AppMapa.google => Uri.parse(
+        'https://www.google.com/maps/search/?api=1&query=$q',
+      ),
+    };
     final uri = switch (escolha) {
-      'apple' => Uri.parse('https://maps.apple.com/?q=$q'),
-      'waze' => Uri.parse('https://waze.com/ul?ll=$q&navigate=yes'),
-      'uber' => Uri.https('m.uber.com', '/ul/', {
-        'action': 'setPickup',
-        'dropoff[formatted_address]': _consulta,
-      }),
-      'noventaENove' => Uri.https('99app.com', '/'),
-      'lyft' => Uri.https('lyft.com', '/'),
-      'cabify' => Uri.https('cabify.com', '/'),
-      _ => Uri.parse('https://www.google.com/maps/search/?api=1&query=$q'),
+      'mapa:apple' => Uri.parse('https://maps.apple.com/?q=$q'),
+      'mapa:google' => Uri.parse(
+        'https://www.google.com/maps/search/?api=1&query=$q',
+      ),
+      'transporte:uber' => _linkUber(),
+      'transporte:noventaENove' => Uri(scheme: 'taxis99', host: 'call'),
+      'transporte:lyft' => _linkLyft(),
+      'transporte:cabify' => Uri(scheme: 'cabify'),
+      'transporte:waze' => _linkWaze(),
+      _ => mapaPreferido,
     };
     try {
       final abriu = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!abriu && context.mounted) {
-        final fallback = Uri.parse(
-          'https://www.google.com/maps/search/?api=1&query=$q',
-        );
-        await launchUrl(fallback, mode: LaunchMode.platformDefault);
+        await launchUrl(mapaPreferido, mode: LaunchMode.platformDefault);
       }
     } catch (erro) {
       debugPrint('Não foi possível abrir a localização: $erro');
@@ -91,6 +93,38 @@ class AcaoLocalizacao extends StatelessWidget {
         );
       }
     }
+  }
+
+  Uri _linkUber() {
+    final query = <String, String>{
+      'pickup': 'my_location',
+      'dropoff[nickname]': item.nome,
+      'dropoff[formatted_address]': _consulta,
+    };
+    if (item.latitude != 0 || item.longitude != 0) {
+      query['dropoff[latitude]'] = item.latitude.toString();
+      query['dropoff[longitude]'] = item.longitude.toString();
+    }
+    return Uri(scheme: 'uber', host: 'riderequest', queryParameters: query);
+  }
+
+  Uri _linkLyft() {
+    final query = <String, String>{'id': 'lyft'};
+    if (item.latitude != 0 || item.longitude != 0) {
+      query['destination[latitude]'] = item.latitude.toString();
+      query['destination[longitude]'] = item.longitude.toString();
+    }
+    return Uri(scheme: 'lyft', host: 'ridetype', queryParameters: query);
+  }
+
+  Uri _linkWaze() {
+    if (item.latitude != 0 || item.longitude != 0) {
+      return Uri.https('waze.com', '/ul', {
+        'll': '${item.latitude},${item.longitude}',
+        'navigate': 'yes',
+      });
+    }
+    return Uri.https('waze.com', '/ul', {'q': _consulta, 'navigate': 'yes'});
   }
 
   @override

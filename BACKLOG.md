@@ -1,10 +1,14 @@
 # Backlog — STA
 
-Atualizado em 04/12/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api) e o diagnóstico do front-end Flutter.
+Atualizado em 04/12/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api), o front-end Flutter e as validações feitas no iPhone/Stage.
 
 Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · **P1** inconsistência ou dívida técnica
 
-> Os itens do front-end (seção 3) vêm de uma análise de código feita antes deste arquivo. Confirme cada bug no código atual antes de corrigir.
+### Estado atual resumido
+- O build Release mais recente foi instalado no iPhone; a API Stage está Live no Render e conectada ao Neon.
+- Login por Google e Facebook já foi testado com sucesso. A correção para atualizar a foto ao alternar de provedor está no build recente, mas ainda precisa de validação no uso. No iOS, o Facebook usa Limited Login e mostra a tela informativa da Meta; a decisão atual é mantê-lo assim e revisitar a experiência depois.
+- A câmera permanece em stand-by para discutir se deve abrir automaticamente ao entrar em “Novo item”; não alterar esse comportamento até decisão.
+- Itens marcados como pendentes abaixo são trabalho ainda não feito; validações pendentes estão identificadas separadamente.
 
 ---
 
@@ -73,7 +77,8 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] **Google no backend:** validar o ID token, exigir e-mail verificado e vincular a identidade Google à conta STA correspondente.
 - [x] **Login Google no app:** botão nativo, obtenção do ID token e integração com o endpoint existente; o backend exige audiência OAuth configurada.
 - [x] **Login Facebook no lugar de Instagram:** botão nativo, validação server-side do token Meta, vinculação por e-mail e persistência do identificador Facebook.
-- [ ] **Ativar login social:** cadastrar os clientes OAuth Google e Meta App, configurar IDs/segredos fora do repositório, aplicar a migration Facebook no stage e testar nos aparelhos.
+- [x] **Ativar login social:** clientes OAuth Google e Meta App configurados fora do repositório; migration Facebook aplicada no Stage; login Google e Facebook testados no iPhone.
+- [ ] **Revisitar a experiência do Facebook Limited Login no iOS:** avaliar como contextualizar a tela da Meta sem pedir ATT apenas para ocultar o aviso; manter o fluxo atual até essa revisão.
 - [ ] **Login com Apple:** adiado para uma etapa futura, conforme decisão do usuário.
 - [x] **Recuperação por e-mail:** solicitar e validar código de uso único, com validade curta, hash no banco, limite de tentativas e resposta que não revela se a conta existe.
 - [ ] **Recuperação por telefone:** permitir redefinição via SMS e/ou WhatsApp após escolha e configuração do provedor.
@@ -153,7 +158,9 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 7. [x] **Animações de botão compartilhadas**: as três implementações usam `AnimatedActionButton`.
 8. [x] **Dependência `material_ui` utilizada**: os imports de componentes visuais usam o pacote declarado no `pubspec.yaml`.
 9. [x] **Identificação da conta nas configurações**: exibir o e-mail da sessão; manter login por e-mail como forma inicial de acesso.
-10. [x] **Ação de localização consistente**: endereço e localização abrem seletor para Google Maps, Apple Maps, Waze ou Uber, com fallback web para mapas.
+10. [x] **Avaliação sem origem confiável**: a estrela do detalhe foi removida; novos itens manuais e valores locais ausentes não recebem mais pontuação fictícia. A IA não fornece nota. Uma avaliação comunitária com média de visitantes permanece como feature futura, dependente de persistência e agregação no servidor.
+11. [x] **Ação de localização minimalista**: ao tocar no local, mostrar somente o app de mapas escolhido e o app de transporte escolhido nas configurações.
+12. [x] **Local ausente nos cards do roteiro**: exibir a melhor informação disponível (bairro/região, nome do local ou endereço); se nenhum campo confiável existir, informar “Local não informado”.
 11. [x] **Menu adaptado por plataforma**: no navegador, informa a limitação de identificar Wi-Fi/celular; no app nativo, mantém a escolha de rede.
 
 ### 3.3 Fluxo de captura e importação por IA
@@ -184,6 +191,8 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] **Banner de baralho vazio clicável:** tocar no estado “Nenhum roteiro ativo no baralho” abre a criação de roteiro.
 - [x] **Fotos de perfil sociais:** devolver foto do Google/Facebook no login e usá-la no botão de perfil e no cabeçalho de Configurações. Exige sessão autenticada de um desses provedores.
 - [x] **Remover controles de captura simulada:** retirar os atalhos de teste da tela de inclusão de item.
+- [x] **Ajustes visuais recentes:** corrigir o logo Google cortado, a ação “Adicionar selecionados” em telas estreitas, o contraste do diálogo BYOK e o link para a página de chaves do provedor escolhido.
+- [ ] **Revisar a abertura da câmera em “Novo item” (stand-by):** decidir se a área de pré-visualização deve abrir a câmera automaticamente ou continuar aguardando o toque no disparador. Não alterar antes de alinhar com o usuário.
 - [ ] **Padronizar espaçamentos em Configurações:** revisar e unificar a escala vertical entre títulos, textos e cartões.
 - [ ] **Idioma automático do sistema:** localizar toda a interface para espanhol e inglês; incluir francês e alemão se a cobertura for simples.
 - [ ] **Aceite de termos de uso:** obter o texto aprovado, registrar versão/data e aceite vinculado à conta no banco.
@@ -197,7 +206,7 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 
 ### 3.6 Aparência e acessibilidade
 - [x] **Tema escuro e preferência de aparência:** permitir seguir o sistema ou escolher claro/escuro em Configurações; persistir a escolha no estado da conta.
-- [ ] **Paleta acessível no tema escuro:** oferecer uma variante para daltonismo também quando o tema escuro estiver ativo, mantendo contraste e distinção dos estados.
+- [x] **Quatro esquemas de cores:** preservar as paletas claras padrão e para daltonismo, acrescentar as duas variantes escuras e aplicar as cores de seleção, chips, menus e sugestões com contraste consistente.
 - **Pronto quando:** a aparência acompanha o sistema por padrão ou respeita a escolha manual, e a opção para daltonismo funciona nos temas claro e escuro.
 
 ### 3.7 Documentos de viagem no aparelho
@@ -212,9 +221,9 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** um roteiro como Milão → Liubliana → Zagreb → Bratislava → Viena → Milão permite encontrar e organizar itens salvos para cada localidade, sem limitar a busca ao destino único atual.
 
 ### 3.9 Imagem de reconhecimento nos itens
-- [ ] **Miniatura visual nos cards:** exibir em cada item de roteiro uma imagem pequena e quadrada que ajude a reconhecer o local ou a experiência, dimensionada para caber no card da lista.
-- [ ] **Origem da imagem:** avaliar gerar o recorte quadrado a partir da imagem enviada pelo usuário ou receber/produzir uma miniatura ilustrativa durante a análise por IA; manter a imagem associada ao item.
-- **Pronto quando:** a miniatura é legível no tamanho do card, identifica o item com utilidade e não prejudica a leitura nem o desempenho da lista.
+- [ ] **Imagem de reconhecimento (prioridade pré-lançamento):** exibir uma miniatura pequena nos cards e uma imagem maior ao abrir os detalhes, quando houver imagem associada ao item.
+- [ ] **Origem e armazenamento:** decidir como criar a miniatura a partir da imagem enviada, manter a imagem maior para os detalhes e definir armazenamento local/sincronização, privacidade, limites de tamanho e comportamento sem imagem.
+- **Pronto quando:** a imagem ajuda a reconhecer o lugar ou prato, aparece nos dois tamanhos, não é inventada para itens sem fonte e não prejudica o desempenho da lista.
 
 ### 3.10 Ações e seleção na lista de itens de roteiro
 - [x] **Definir ações da tela:** na biblioteca, distinguir “Novo item salvo” de “Adicionar selecionados”; em seleção múltipla, a ação inclui itens no roteiro favorito.
@@ -229,9 +238,14 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** a pessoa consegue enviar uma referência do Tabelog, revisar os dados extraídos e abrir a página original a partir do item salvo.
 
 ### 3.12 App de transporte preferido
-- [x] **Escolher em Configurações:** salvar localmente preferência entre Uber, 99, Lyft e Cabify.
-- [x] **Usar a preferência ao abrir um local:** exibir o serviço selecionado primeiro e manter mapas e outros serviços disponíveis; falha de abertura recai para Google Maps.
-- **Pronto quando:** a preferência fica salva e o app de transporte selecionado é priorizado ao abrir o local de um item.
+- [x] **Escolher em Configurações:** salvar localmente preferência entre Uber, 99, Lyft, Cabify e Waze.
+- [x] **Usar a preferência ao abrir um local:** oferecer somente o serviço selecionado; abrir o app escolhido com o destino do item sempre que o serviço aceitar deep link e manter fallback para o mapa preferido.
+- **Pronto quando:** a preferência fica salva e só o serviço escolhido é apresentado como opção de transporte.
+
+### 3.14 App de mapas preferido
+- [x] **Escolher em Configurações:** permitir selecionar Apple Maps ou Google Maps e salvar a escolha localmente por perfil, como já ocorre com o app de transporte.
+- [x] **Usar na ação de localização:** ao tocar no local, apresentar uma opção de mapa (o preferido) e uma opção de transporte (o preferido); gerar a busca/rota com o endereço ou coordenadas do item.
+- **Pronto quando:** a pessoa escolhe separadamente mapa e transporte, e o seletor mostra apenas essas duas ações configuradas.
 
 ### 3.13 Importar hospedagem por compartilhamento
 - [ ] **Receber link ou arquivo de serviços de hospedagem:** permitir compartilhar com o Simple Trip links, comprovantes ou arquivos de Booking.com, Decolar, trivago, Hoteis.com e serviços pertinentes; tratar o conteúdo recebido e permitir revisar os dados reconhecidos.
@@ -259,6 +273,8 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] Criar o projeto Neon exclusivo de stage, inserir a connection string no serviço API e aplicar as migrations.
 - [x] Criar os serviços a partir do Blueprint e configurar os segredos de análise do stage.
 - [x] Recompilar e instalar no iPhone usando a URL HTTPS real da API stage; o endpoint `/health` confirmou o serviço.
-- [ ] Criar uma conta de teste no app e confirmar login e persistência no banco stage.
+- [x] Confirmar login social Google/Facebook no iPhone.
+- [ ] Validar no build recente se alternar Google ↔ Facebook atualiza a foto de perfil para a conta ativa.
+- [ ] Criar uma conta com e-mail real e confirmar cadastro/login por senha e persistência no banco Stage.
 - [ ] Migrar arquivos temporários de análise para armazenamento durável antes de considerar captura em lote confiável em containers com disco efêmero.
 - **Fora de escopo por enquanto:** produção, banco de produção e importação de dados locais.
