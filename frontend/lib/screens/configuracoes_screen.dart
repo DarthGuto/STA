@@ -57,118 +57,161 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
     final chave = TextEditingController();
     var provedor = atual.provedor;
     var removendo = false;
+    final temaBase = Theme.of(context);
+    final temaDialogo = temaBase.copyWith(
+      brightness: Brightness.light,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: AppColors.activePrimary,
+        brightness: Brightness.light,
+        surface: AppColors.cardSurface,
+      ).copyWith(onSurface: AppColors.textDark, onPrimary: Colors.white),
+      textTheme: temaBase.textTheme.apply(
+        bodyColor: AppColors.textDark,
+        displayColor: AppColors.textDark,
+      ),
+    );
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, atualizar) => AlertDialog(
-          backgroundColor: AppColors.cardSurface,
-          title: const Text('Provedor de IA pessoal'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'A chave fica no armazenamento seguro deste aparelho. Imagens e chave vão diretamente ao provedor escolhido; a STA.Api não recebe nem salva a chave.',
-                ),
-                const SizedBox(height: 16),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => launchUrl(
-                      Uri.parse(provedor.paginaChaves),
-                      mode: LaunchMode.externalApplication,
+      builder: (dialogContext) => Theme(
+        data: temaDialogo,
+        child: StatefulBuilder(
+          builder: (context, atualizar) {
+            final chaveDesteProvedor =
+                atual.chaveConfigurada && provedor == atual.provedor;
+            return AlertDialog(
+              backgroundColor: AppColors.cardSurface,
+              title: const Text('Provedor de IA pessoal'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'A chave fica no armazenamento seguro deste aparelho. Imagens e chave vão diretamente ao provedor escolhido; a STA.Api não recebe nem salva a chave.',
                     ),
-                    icon: const Icon(Icons.open_in_new_rounded),
-                    label: const Text('Abrir página de chaves do provedor'),
-                  ),
-                ),
-                DropdownButtonFormField<ProvedorIaPessoal>(
-                  initialValue: provedor,
-                  decoration: const InputDecoration(labelText: 'Provedor'),
-                  items: ProvedorIaPessoal.values
-                      .map(
-                        (item) => DropdownMenuItem(
-                          value: item,
-                          child: Text(item.rotulo),
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<ProvedorIaPessoal>(
+                      initialValue: provedor,
+                      decoration: const InputDecoration(labelText: 'Provedor'),
+                      style: const TextStyle(color: AppColors.textDark),
+                      items: ProvedorIaPessoal.values
+                          .map(
+                            (item) => DropdownMenuItem(
+                              value: item,
+                              child: Text(item.rotulo),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (valor) {
+                        if (valor != null) atualizar(() => provedor = valor);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () async {
+                          final abriu = await launchUrl(
+                            Uri.parse(provedor.paginaChaves),
+                            mode: LaunchMode.externalApplication,
+                          );
+                          if (!abriu && dialogContext.mounted) {
+                            ScaffoldMessenger.of(dialogContext).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Não foi possível abrir a página de chaves de ${provedor.rotulo}.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.open_in_new_rounded),
+                        label: Text(
+                          'Abrir página de chaves: ${provedor.rotulo}',
                         ),
-                      )
-                      .toList(),
-                  onChanged: (valor) {
-                    if (valor != null) atualizar(() => provedor = valor);
-                  },
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: modelo,
+                      style: const TextStyle(color: AppColors.textDark),
+                      decoration: const InputDecoration(
+                        labelText: 'ID do modelo',
+                        hintText: 'Informe um modelo habilitado na sua conta',
+                      ),
+                      autocorrect: false,
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: chave,
+                      obscureText: true,
+                      autocorrect: false,
+                      style: const TextStyle(color: AppColors.textDark),
+                      decoration: InputDecoration(
+                        labelText: chaveDesteProvedor
+                            ? 'Nova chave (deixe vazio para manter a atual)'
+                            : 'Chave de API',
+                        helperText: chaveDesteProvedor
+                            ? 'Uma chave já está salva com proteção neste aparelho.'
+                            : null,
+                      ),
+                    ),
+                    if (removendo) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'A chave pessoal será removida deste aparelho.',
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: modelo,
-                  decoration: const InputDecoration(
-                    labelText: 'ID do modelo',
-                    hintText: 'Informe um modelo habilitado na sua conta',
-                  ),
-                  autocorrect: false,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: chave,
-                  obscureText: true,
-                  autocorrect: false,
-                  decoration: InputDecoration(
-                    labelText: atual.chaveConfigurada
-                        ? 'Nova chave (deixe vazio para manter a atual)'
-                        : 'Chave de API',
-                    helperText: atual.chaveConfigurada
-                        ? 'Uma chave já está salva com proteção neste aparelho.'
-                        : null,
-                  ),
-                ),
-                if (removendo) ...[
-                  const SizedBox(height: 12),
-                  const Text('A chave pessoal será removida deste aparelho.'),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            if (atual.chaveConfigurada)
-              TextButton(
-                onPressed: () => atualizar(() => removendo = !removendo),
-                child: Text(removendo ? 'Manter chave' : 'Remover chave'),
               ),
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (modelo.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Informe o ID do modelo.')),
-                  );
-                  return;
-                }
-                if (!atual.chaveConfigurada && chave.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Informe sua chave de API.')),
-                  );
-                  return;
-                }
-                await service.salvar(
-                  provedor: provedor,
-                  modelo: modelo.text,
-                  novaChave: chave.text,
-                  removerChave: removendo,
-                );
-                if (!dialogContext.mounted) return;
-                Navigator.pop(dialogContext);
-                if (!mounted) return;
-                setState(() {
-                  _configuracaoIa = service.carregar();
-                });
-              },
-              child: const Text('Salvar neste aparelho'),
-            ),
-          ],
+              actions: [
+                if (chaveDesteProvedor)
+                  TextButton(
+                    onPressed: () => atualizar(() => removendo = !removendo),
+                    child: Text(removendo ? 'Manter chave' : 'Remover chave'),
+                  ),
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    if (modelo.text.trim().isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Informe o ID do modelo.'),
+                        ),
+                      );
+                      return;
+                    }
+                    if (!chaveDesteProvedor && chave.text.trim().isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Informe sua chave de API.'),
+                        ),
+                      );
+                      return;
+                    }
+                    await service.salvar(
+                      provedor: provedor,
+                      modelo: modelo.text,
+                      novaChave: chave.text,
+                      removerChave: removendo,
+                    );
+                    if (!dialogContext.mounted) return;
+                    Navigator.pop(dialogContext);
+                    if (!mounted) return;
+                    setState(() {
+                      _configuracaoIa = service.carregar();
+                    });
+                  },
+                  child: const Text('Salvar neste aparelho'),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );

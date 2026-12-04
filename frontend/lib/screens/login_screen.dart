@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
@@ -689,17 +690,41 @@ class _GoogleLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => const SizedBox(
-    width: 23,
-    height: 23,
-    child: Center(
-      child: Text(
-        'G',
-        style: TextStyle(
-          color: Color(0xFF4285F4),
-          fontSize: 21,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-    ),
+    width: 20,
+    height: 20,
+    child: CustomPaint(painter: _GoogleLogoPainter()),
   );
+}
+
+class _GoogleLogoPainter extends CustomPainter {
+  const _GoogleLogoPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Rect.fromLTWH(2, 2, size.width - 4, size.height - 4);
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.4
+      ..strokeCap = StrokeCap.butt;
+    final segments = <(Color, double)>[
+      (const Color(0xFF4285F4), -math.pi / 4),
+      (const Color(0xFF34A853), math.pi / 4),
+      (const Color(0xFFFBBC05), 3 * math.pi / 4),
+      (const Color(0xFFEA4335), 5 * math.pi / 4),
+    ];
+    for (final (color, start) in segments) {
+      canvas.drawArc(bounds, start, math.pi / 2, false, stroke..color = color);
+    }
+    canvas.drawLine(
+      Offset(size.width / 2, size.height / 2),
+      Offset(size.width - 1, size.height / 2),
+      Paint()
+        ..color = const Color(0xFF4285F4)
+        ..strokeWidth = 3.4
+        ..strokeCap = StrokeCap.butt,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _GoogleLogoPainter oldDelegate) => false;
 }

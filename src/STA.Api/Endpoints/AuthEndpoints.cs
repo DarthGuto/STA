@@ -301,10 +301,7 @@ public static class AuthEndpoints
                 {
                     usuario.Nome = payload.Name.Trim();
                 }
-                if (!string.IsNullOrWhiteSpace(payload.Picture))
-                {
-                    usuario.AvatarUrl = payload.Picture;
-                }
+                usuario.AvatarUrl = payload.Picture;
                 usuario.UltimoLoginEm = DateTimeOffset.UtcNow;
             }
 
@@ -397,7 +394,18 @@ public static class AuthEndpoints
                 facebookId = principal.FindFirst("sub")?.Value;
                 facebookName = principal.FindFirst("name")?.Value;
                 facebookEmail = principal.FindFirst("email")?.Value;
+                facebookPicture = principal.FindFirst("picture")?.Value;
                 if (string.IsNullOrWhiteSpace(facebookId)) return Results.Unauthorized();
+
+                if (string.IsNullOrWhiteSpace(facebookPicture))
+                {
+                    var appSecret = config["Facebook:AppSecret"];
+                    if (!string.IsNullOrWhiteSpace(appSecret))
+                    {
+                        facebookPicture = await ObterFotoPerfilFacebookAsync(
+                            client, appId, appSecret, facebookId, ct);
+                    }
+                }
             }
             else if (!string.IsNullOrWhiteSpace(request.AccessToken))
             {
@@ -466,6 +474,12 @@ public static class AuthEndpoints
                 return Results.BadRequest(new { mensagem = "O Facebook não concluiu a autenticação. Tente novamente." });
             }
 
+            if (!Uri.TryCreate(facebookPicture, UriKind.Absolute, out var avatarUri) ||
+                avatarUri.Scheme != Uri.UriSchemeHttps || facebookPicture!.Length > 512)
+            {
+                facebookPicture = null;
+            }
+
             if (string.IsNullOrWhiteSpace(facebookEmail) || !facebookEmail.Contains('@'))
                 return Results.BadRequest(new { mensagem = "O Facebook não compartilhou um e-mail válido. Autorize o compartilhamento de e-mail ou use outra forma de acesso." });
 
@@ -495,7 +509,9 @@ public static class AuthEndpoints
                     return Results.Conflict(new { mensagem = "Este e-mail já está associado a outro perfil Facebook." });
                 usuario.FacebookSubjectId = facebookId;
                 if (!string.IsNullOrWhiteSpace(facebookName)) usuario.Nome = facebookName.Trim();
-                usuario.AvatarUrl = facebookPicture ?? usuario.AvatarUrl;
+                // A foto pertence ao provedor usado neste login. Se o Facebook
+                // não fornecer uma foto, limpar a foto antiga do Google.
+                usuario.AvatarUrl = facebookPicture;
                 usuario.UltimoLoginEm = DateTimeOffset.UtcNow;
             }
 
@@ -506,6 +522,33 @@ public static class AuthEndpoints
 
     private static string NormalizarEmail(string? email) =>
         string.IsNullOrWhiteSpace(email) ? string.Empty : email.Trim().ToLowerInvariant();
+
+    private static async Task<string?> ObterFotoPerfilFacebookAsync(
+        HttpClient client,
+        string appId,
+        string appSecret,
+        string facebookId,
+        CancellationToken ct)
+    {
+        try
+        {
+            var appAccessToken = Uri.EscapeDataString($"{appId}|{appSecret}");
+            var url = $"https://graph.facebook.com/{Uri.EscapeDataString(facebookId)}/picture"
+                + $"?type=large&redirect=false&access_token={appAccessToken}";
+            var picture = await client.GetFromJsonAsync<FacebookPictureResponse>(url, ct);
+            var pictureUrl = picture?.Data?.Url;
+            return Uri.TryCreate(pictureUrl, UriKind.Absolute, out var uri) &&
+                   uri.Scheme == Uri.UriSchemeHttps
+                ? uri.ToString()
+                : null;
+        }
+        catch (Exception exception) when (
+            exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            // A falha ao buscar a foto nunca deve impedir o login.
+            return null;
+        }
+    }
 
     private static string HashCodigo(string email, string codigo, string segredo) =>
         Convert.ToHexString(HMACSHA256.HashData(
@@ -600,6 +643,7 @@ public static class AuthEndpoints
         FacebookPicture? Picture);
     private sealed record FacebookPicture(FacebookPictureData? Data);
     private sealed record FacebookPictureData(string? Url);
+    private sealed record FacebookPictureResponse(FacebookPictureData? Data);
 }
 
 public sealed record TokenRequest(string? Usuario, string ChaveAcesso);
