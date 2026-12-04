@@ -34,6 +34,8 @@ builder.Services
 
 builder.Services.AddAuthorization();
 builder.Services.AddHttpClient();
+builder.Services.AddHttpClient("ProviderAuth").RemoveAllLoggers();
+builder.Services.AddHttpClient("Resend").RemoveAllLoggers();
 builder.Services.AddSingleton<IEmailRedefinicaoSenhaSender, EmailRedefinicaoSenhaSender>();
 
 builder.Services

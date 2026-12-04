@@ -1,0 +1,4 @@
+// Copy this file to OAuthProviders.xcconfig and fill values locally.
+FACEBOOK_APP_ID =
+FACEBOOK_CLIENT_TOKEN =
+GOOGLE_REVERSED_CLIENT_ID =

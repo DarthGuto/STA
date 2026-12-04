@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:frontend/widgets/animated_action_button.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/captura_ia_service.dart';
+import 'package:frontend/services/configuracao_provedor_ia_service.dart';
 import 'package:frontend/screens/cardapio_screen.dart';
 import 'package:frontend/services/fila_analise_capturas_service.dart';
 import 'package:frontend/services/item_salvo_sync_service.dart';
@@ -49,6 +50,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
   String? _loteGaleriaIndividualId;
   Uint8List? _imagemGaleriaIndividual;
   bool _aguardandoResultadoGaleria = false;
+  bool _cardapioDisponivel = false;
   final List<ImagemParaAnaliseCaptura> _capturasCameraPendentes = [];
   late String _roteiroDestinoId;
 
@@ -86,6 +88,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
   @override
   void initState() {
     super.initState();
+    unawaited(_carregarDisponibilidadeCardapio());
     FilaAnaliseCapturasService.instance.addListener(_aoAtualizarFilaCapturas);
     _modoCamera =
         StaAppState.instance.modoInclusaoPadrao == ModoInclusaoPadrao.camera;
@@ -105,6 +108,17 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
         _normalizarCampoHora();
       }
     });
+  }
+
+  Future<void> _carregarDisponibilidadeCardapio() async {
+    try {
+      final configuracao = await ConfiguracaoProvedorIaService.instance
+          .carregar();
+      if (mounted)
+        setState(() => _cardapioDisponivel = configuracao.chaveConfigurada);
+    } catch (_) {
+      if (mounted) setState(() => _cardapioDisponivel = false);
+    }
   }
 
   @override
@@ -1286,22 +1300,23 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                     ),
                   ),
                   const Spacer(),
-                  IconButton(
-                    tooltip: 'Ler cardápio',
-                    onPressed: _processandoCaptura
-                        ? null
-                        : () => Navigator.of(context).push<void>(
-                            MaterialPageRoute<void>(
-                              builder: (_) => CardapioScreen(
-                                roteiroInicial: _roteiroDestino,
+                  if (_cardapioDisponivel)
+                    IconButton(
+                      tooltip: 'Ler cardápio',
+                      onPressed: _processandoCaptura
+                          ? null
+                          : () => Navigator.of(context).push<void>(
+                              MaterialPageRoute<void>(
+                                builder: (_) => CardapioScreen(
+                                  roteiroInicial: _roteiroDestino,
+                                ),
                               ),
                             ),
-                          ),
-                    icon: const Icon(
-                      Icons.restaurant_menu_rounded,
-                      color: Colors.white,
+                      icon: const Icon(
+                        Icons.restaurant_menu_rounded,
+                        color: Colors.white,
+                      ),
                     ),
-                  ),
                   if (qtdStandBy > 0)
                     AnimatedActionButton(
                       hoverZoom: 0.06,

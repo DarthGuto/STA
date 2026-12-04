@@ -47,6 +47,7 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 ### 2.4 BYOK (chave de API própria) com segurança
 - [x] Configurar provedor/modelo e chave pessoal no app nativo; guardar a chave em armazenamento seguro local, separado por conta autenticada, sem incluí-la no snapshot da STA.
 - [x] Quando há chave pessoal, enviar imagem e chave diretamente ao endpoint HTTPS fixo do provedor escolhido, sem passar pela STA.Api/STA.AiService; impedir redirecionamentos e não exibir corpos brutos de erro. Sem chave pessoal, manter a rota atual usando a configuração do servidor.
+- [ ] **Reduzir atrito para configurar a chave:** avaliar e escolher o fluxo mais simples para a pessoa obter a chave no provedor de IA e cadastrá-la no app, mantendo instruções claras, validação e armazenamento seguro somente no aparelho.
 - [ ] Validar chamada real com chaves de cada provedor suportado e compilar/testar a variante Android.
 - **Pronto quando:** a chave própria funciona sem vazar em nenhum canal e o fallback é seguro quando ausente.
 - **Atenção:** o histórico já teve versão que montava `?key={_apiKey}` na URL. Garantir que logs de URL nunca registrem a chave.
@@ -64,18 +65,26 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] Contrato da `STA.Api` para envio individual e em lote, com status por imagem, ordem original do envio, consulta de resultados e atualização posterior do item salvo.
 - [x] Cada resultado da IA é salvo primeiro na biblioteca global de sugestões. A revisão atualiza o mesmo item pelo ID, sem duplicata, e permite associação a um roteiro.
 - [x] Arquivos originais do usuário são preservados; o serviço remove somente cópias temporárias derivadas conforme a política de retenção.
+- [ ] **Separar metadados técnicos do conteúdo do item:** registrar provedor/modelo de IA em metadados internos para estatísticas, sem escrevê-los em Observações ou Comentários exibidos ao usuário; esses campos devem conter apenas informação útil sobre o local ou a experiência.
 - **Pronto quando:** envios individuais e em lote mantêm status e ordenação, resultados completos e parciais ficam consultáveis, e a edição do usuário atualiza o item persistido.
 
 ### 2.8 Autenticação e recuperação de acesso
-- [ ] **Login por provedores sociais:** oferecer login via Google, Apple e Instagram, vinculando as identidades à conta STA existente quando aplicável e preservando o acesso por e-mail.
+- [x] **Google no backend:** validar o ID token, exigir e-mail verificado e vincular a identidade Google à conta STA correspondente.
+- [x] **Login Google no app:** botão nativo, obtenção do ID token e integração com o endpoint existente; o backend exige audiência OAuth configurada.
+- [x] **Login Facebook no lugar de Instagram:** botão nativo, validação server-side do token Meta, vinculação por e-mail e persistência do identificador Facebook.
+- [ ] **Ativar login social:** cadastrar os clientes OAuth Google e Meta App, configurar IDs/segredos fora do repositório, aplicar a migration Facebook no stage e testar nos aparelhos.
+- [ ] **Login com Apple:** adiado para uma etapa futura, conforme decisão do usuário.
 - [x] **Recuperação por e-mail:** solicitar e validar código de uso único, com validade curta, hash no banco, limite de tentativas e resposta que não revela se a conta existe.
 - [ ] **Recuperação por telefone:** permitir redefinição via SMS e/ou WhatsApp após escolha e configuração do provedor.
-- [ ] **Configuração de SMTP e validação no aparelho:** configurar o remetente/servidor por segredo de ambiente, aplicar a migração e confirmar entrega do código.
+- [x] **Envio de recuperação por e-mail com Resend:** usar a API HTTP, compatível com o Render Free; remetente de teste padrão e credencial por ambiente.
+- [x] **Configurar envio de recuperação por e-mail no stage:** chave Resend e segredo `Email__ResetCodePepper` cadastrados como segredos no Render; serviço reiniciado e confirmado como Live.
+- [ ] **Validar recuperação por e-mail no stage:** aplicar a migration da recuperação e confirmar a entrega após recompilar/instalar, usando uma conta com e-mail real acessível. A conta de teste atual usa um endereço fictício. O plano gratuito não exige cartão; para entregar a terceiros é necessário verificar um domínio.
 - **Pronto quando:** a pessoa consegue entrar ou recuperar acesso com segurança, com confirmação de identidade e tratamento claro para contas já existentes.
-- **Observação:** confirmar disponibilidade e requisitos dos provedores, especialmente Instagram, e escolher os canais de recuperação antes da implementação.
+- **Configuração pendente:** Google OAuth, Meta App e o canal de recuperação telefônica dependem dos dados das contas dos respectivos provedores.
 
 ### 2.9 Leitura e tradução de cardápio por imagem
 - [x] **Capturar cardápio com câmera ou galeria:** abrir o fluxo especializado a partir da tela de captura e analisar uma imagem com o provedor pessoal configurado no aparelho.
+- [x] **Disponibilizar cardápio somente com BYOK:** ocultar a ação no menu da câmera enquanto não houver chave pessoal guardada no aparelho.
 - [x] **Extrair itens estruturados:** organizar pratos e bebidas por seção, com nome original, tradução, descrição, preço/moeda originais, ingredientes e alertas explicitamente identificáveis; marcar trechos ambíguos para conferência sem inventar conteúdo.
 - [x] **Oferecer resultados complementares:** mostrar lista interativa, copiar/compartilhar texto e gerar uma ficha visual traduzida exportável.
 - [x] **Integrar com roteiros e biblioteca:** permitir escolher um prato e salvá-lo como gastronomia no roteiro selecionado ou na biblioteca global, preservando preço/moeda e contexto do restaurante.
@@ -152,6 +161,11 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] **Galeria com uma imagem:** manter a imagem e o estado de análise visíveis; o resultado abre para revisão e atualiza o item global pelo mesmo ID.
 - [x] **Galeria com várias imagens:** aceitar seleção múltipla, mostrar progresso, preservar ordem e separar resultados completos dos que precisam de revisão.
 - [x] **Revisão e destino:** selecionar resultados para associar ao roteiro; os demais continuam como sugestões globais e os campos atualizam o item correspondente.
+- [x] **Contagem coerente do processamento:** tratar cada imagem como uma unidade e reconciliar total, concluídas, pendentes e em processamento por lote, inclusive após nova tentativa; a soma nunca pode ultrapassar o total enviado.
+- [x] **Seleção visual limpa na revisão:** manter preenchimento e borda coloridos nos cards selecionados e o ícone de brilho; remover a bolinha vazia dos não selecionados, preservando o alinhamento. Substituir “A confirmar” por categoria ou outra informação útil quando não houver localização.
+- [ ] **Pendências de revisão persistentes:** manter sinalizadas as imagens/resultados que ainda precisam ser verificados, inclusive se a pessoa sair da tela e voltar depois. O box de processamento em Configurações deve ser clicável e abrir diretamente a lista filtrada apenas com esses resultados.
+- [ ] **Concluir revisão e seguir para a lista completa:** após verificar todas as pendências, encaminhar a pessoa para a lista geral de itens de roteiro.
+- [x] **Criar roteiro a partir da revisão do lote:** se não existir roteiro, trocar “Incluir destacados” por “Criar novo roteiro”; criar o roteiro e incluir nele os itens destacados.
 - [x] **Falha, resultado parcial e nova tentativa:** exibir resultados parciais, manter originais em memória até a revisão e permitir reenviar somente as imagens com falha.
 - [x] **Banner após mover para Stand-by:** a confirmação desaparece automaticamente após cinco segundos.
 - [x] **Reanálise após “Desfazer”:** desfazer restaura o item e mantém a referência à imagem original para novo envio.
@@ -169,9 +183,42 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** o retorno da captura respeita a tela de origem e o tamanho do lote; resultados individuais podem ser abertos pelo banner ou automaticamente quando apropriado; itens recém-chegados da IA são reconhecíveis sem poluir os cards; sugestões e biblioteca continuam fáceis de percorrer e buscar.
 
 ### 3.5 Identidade visual e nome do aplicativo
-- [ ] **Renomear o app para Simple Trip:** atualizar o nome exibido no launcher e nos metadados das plataformas iOS e Android, sem alterar identificadores técnicos do app ou da API.
-- [ ] **Substituir o ícone do app:** criar/aplicar o ícone aprovado em todos os tamanhos e variantes exigidos pelo iOS e Android, incluindo ícones adaptativos no Android.
+- [x] **Renomear o app para Simple Trip:** atualizar o nome exibido no launcher e nos metadados das plataformas, sem alterar identificadores técnicos do app ou da API.
+- [x] **Substituir o ícone do app:** aplicar o ícone da paleta atual nos tamanhos do iOS, nos ícones legado/adaptativo do Android e nas variantes web/macOS.
 - **Pronto quando:** o app instalado aparece como “Simple Trip” com o novo ícone em ambos os sistemas.
+
+### 3.6 Aparência e acessibilidade
+- [ ] **Tema escuro e preferência de aparência:** permitir acompanhar automaticamente a aparência do sistema ou escolher manualmente claro/escuro no perfil/configurações; persistir a escolha conforme o escopo de preferência definido para a conta/aparelho.
+- [ ] **Paleta acessível no tema escuro:** oferecer uma variante para daltonismo também quando o tema escuro estiver ativo, mantendo contraste e distinção dos estados.
+- **Pronto quando:** a aparência acompanha o sistema por padrão ou respeita a escolha manual, e a opção para daltonismo funciona nos temas claro e escuro.
+
+### 3.7 Documentos de viagem no aparelho
+- [ ] **Guardar documentos localmente:** permitir importar e guardar PDFs e imagens, como entradas, tickets, passagens, reservas, apólices e cópias de documentos; consultar e remover os arquivos no aparelho, associados opcionalmente a um roteiro ou item.
+- [ ] **Isolamento e privacidade:** manter os arquivos fora do snapshot sincronizado e da API; definir se entram ou não nos backups do sistema operacional e proteger os documentos no armazenamento local.
+- [ ] **Nuvem em uma etapa futura:** projetar a evolução para cópia em nuvem como opção explícita, sem ativá-la na primeira versão.
+- **Pronto quando:** os arquivos podem ser consultados offline no aparelho e não são enviados à STA.Api; eventual cópia em nuvem depende de escolha clara do usuário.
+
+### 3.8 Roteiros com múltiplos destinos
+- [ ] **Cadastrar percurso com várias paradas:** permitir informar destinos em sequência na criação e edição do roteiro, incluindo cidades, regiões, estados ou países e a repetição de uma parada, como uma cidade de início e retorno.
+- [ ] **Encontrar itens compatíveis com todo o percurso:** Auto Arrange deve consultar os dados de localização de todos os itens da biblioteca e considerar os que correspondem a qualquer parada do roteiro, incluindo itens prioritários globais e sugestões compatíveis.
+- **Pronto quando:** um roteiro como Milão → Liubliana → Zagreb → Bratislava → Viena → Milão permite encontrar e organizar itens salvos para cada localidade, sem limitar a busca ao destino único atual.
+
+### 3.9 Imagem de reconhecimento nos itens
+- [ ] **Miniatura visual nos cards:** exibir em cada item de roteiro uma imagem pequena e quadrada que ajude a reconhecer o local ou a experiência, dimensionada para caber no card da lista.
+- [ ] **Origem da imagem:** avaliar gerar o recorte quadrado a partir da imagem enviada pelo usuário ou receber/produzir uma miniatura ilustrativa durante a análise por IA; manter a imagem associada ao item.
+- **Pronto quando:** a miniatura é legível no tamanho do card, identifica o item com utilidade e não prejudica a leitura nem o desempenho da lista.
+
+### 3.10 Ações e seleção na lista de itens de roteiro
+- [ ] **Definir ações da tela:** revisar os botões atuais “Novo roteiro” e “Incluir item” para distinguir claramente adicionar um item novo à biblioteca de adicionar itens selecionados ao roteiro marcado como favorito.
+- [ ] **Seleção múltipla por toque longo:** toque simples continua abrindo o item; tocar e segurar um item ativa seleção, e toques simples nos demais alternam o destaque/seleção múltipla.
+- **Pronto quando:** a pessoa consegue abrir um item com um toque ou selecionar vários e adicioná-los ao roteiro favorito sem confundir essas ações.
+
+### 3.11 Integração com Tabelog
+- [ ] **Receber pelo menu Compartilhar do sistema:** permitir que a pessoa escolha o Simple Trip como destino ao compartilhar no Tabelog; receber e tratar o conteúdo enviado pelo sistema (link, texto e/ou imagem/captura), sem exigir que ela volte ao STA para copiar e colar manualmente.
+- [ ] **Extrair e revisar dados:** usar a análise de imagem/texto já existente para preencher, quando identificáveis, nome, nota, preços de almoço/jantar, endereço e outros dados úteis; pedir revisão quando houver ambiguidade.
+- [ ] **Preservar referência original:** guardar o link do restaurante no item e oferecer uma ação para abri-lo no Tabelog durante a viagem; permitir associar o resultado a um roteiro ou à biblioteca global.
+- [ ] **Avaliar acesso automatizado antes de adotar:** não depender inicialmente de scraping; qualquer leitura automática de páginas deve ser avaliada quanto à viabilidade, estabilidade e regras do serviço, com fallback para link e print fornecidos pelo usuário.
+- **Pronto quando:** a pessoa consegue enviar uma referência do Tabelog, revisar os dados extraídos e abrir a página original a partir do item salvo.
 
 ---
 
@@ -191,8 +238,9 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] Preparar imagens Docker multi-stage para `STA.Api` e `STA.AiService`, mantendo segredos fora do repositório.
 - [x] Preparar Blueprint de stage com serviços de container separados; nenhuma infraestrutura ou banco de produção é criado.
 - [x] Tornar explícita a falta de URL em builds móveis e aumentar o timeout de login para a retomada de serviço gratuito suspenso.
-- [ ] Criar o projeto/branch Neon exclusivo de stage, inserir a connection string no serviço API e aplicar as migrations.
-- [ ] Criar os serviços a partir do Blueprint e configurar os segredos de análise do stage.
-- [ ] Recompilar e instalar no iPhone usando a URL HTTPS real da API stage; confirmar login, persistência e estado.
+- [x] Criar o projeto Neon exclusivo de stage, inserir a connection string no serviço API e aplicar as migrations.
+- [x] Criar os serviços a partir do Blueprint e configurar os segredos de análise do stage.
+- [x] Recompilar e instalar no iPhone usando a URL HTTPS real da API stage; o endpoint `/health` confirmou o serviço.
+- [ ] Criar uma conta de teste no app e confirmar login e persistência no banco stage.
 - [ ] Migrar arquivos temporários de análise para armazenamento durável antes de considerar captura em lote confiável em containers com disco efêmero.
 - **Fora de escopo por enquanto:** produção, banco de produção e importação de dados locais.

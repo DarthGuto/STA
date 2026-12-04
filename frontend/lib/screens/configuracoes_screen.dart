@@ -273,18 +273,33 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
             final imagensTratadasAtivas = lotesAtivos.fold<int>(
               0,
               (total, lote) =>
-                  total + (lote.progresso?.tratadas ?? lote.resultados.length),
+                  total +
+                  (lote.progresso?.tratadas ?? lote.resultados.length)
+                      .clamp(0, lote.totalImagens)
+                      .toInt(),
             );
             final imagensAguardandoAtivas = lotesAtivos.fold<int>(
               0,
               (total, lote) =>
-                  total + lote.imagensPendentes + lote.imagensEmProcessamento,
+                  total +
+                  lote.totalImagens -
+                  (lote.progresso?.tratadas ?? lote.resultados.length)
+                      .clamp(0, lote.totalImagens)
+                      .toInt(),
             );
             final imagensAguardandoRede = lotesAtivos
                 .where(
                   (lote) => lote.status == StatusLoteCapturas.aguardandoRede,
                 )
-                .fold<int>(0, (total, lote) => total + lote.totalImagens);
+                .fold<int>(
+                  0,
+                  (total, lote) =>
+                      total +
+                      lote.totalImagens -
+                      (lote.progresso?.tratadas ?? lote.resultados.length)
+                          .clamp(0, lote.totalImagens)
+                          .toInt(),
+                );
             final itensRequerendoRevisao =
                 filaCapturas.quantidadeItensRequerendoRevisao;
             final qtdRoteiros = StaAppState.instance.roteiros.length;

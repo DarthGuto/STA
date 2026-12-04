@@ -598,6 +598,10 @@ namespace STA.Infrastructure.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
 
+                    b.Property<string>("FacebookSubjectId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
                     b.Property<string>("GoogleSubjectId")
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
@@ -626,6 +630,9 @@ namespace STA.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Email")
+                        .IsUnique();
+
+                    b.HasIndex("FacebookSubjectId")
                         .IsUnique();
 
                     b.HasIndex("GoogleSubjectId");

@@ -108,6 +108,24 @@ class StaAuthService extends ChangeNotifier {
     );
   }
 
+  Future<StaAuthSession> entrarComGoogle({
+    required String idToken,
+    required String email,
+  }) => _autenticar(
+    caminho: '/api/auth/google',
+    dados: {'idToken': idToken},
+    emailDaSessao: email,
+  );
+
+  Future<StaAuthSession> entrarComFacebook({
+    required String accessToken,
+    required String email,
+  }) => _autenticar(
+    caminho: '/api/auth/facebook',
+    dados: {'accessToken': accessToken},
+    emailDaSessao: email,
+  );
+
   Future<StaAuthSession> cadastrar({
     required String nome,
     required String email,
@@ -153,6 +171,7 @@ class StaAuthService extends ChangeNotifier {
   Future<StaAuthSession> _autenticar({
     required String caminho,
     required Map<String, String> dados,
+    String? emailDaSessao,
   }) async {
     final uri = Uri.parse('${_resolverBaseUrl()}$caminho');
 
@@ -206,9 +225,10 @@ class StaAuthService extends ChangeNotifier {
 
     _accessToken = sessao.accessToken;
     _expiresAt = sessao.expiresAt;
-    _emailAtual = _normalizarEmail(dados['email']);
+    final emailAutenticado = _normalizarEmail(emailDaSessao ?? dados['email']);
+    _emailAtual = emailAutenticado.isEmpty ? null : emailAutenticado;
     _agendarExpiracao(sessao.expiresAt);
-    await _lembrarEmail(dados['email']);
+    await _lembrarEmail(emailAutenticado);
     notifyListeners();
 
     return sessao;

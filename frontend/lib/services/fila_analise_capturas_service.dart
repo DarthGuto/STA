@@ -74,10 +74,11 @@ class LoteCapturasEmFila {
       case StatusLoteCapturas.processando:
         final atual = progresso;
         if (atual == null) return 'Enviando para análise';
+        final tratadas = atual.tratadas.clamp(0, totalImagens).toInt();
         if (atual.processando > 0) {
-          return '${atual.concluidos + atual.falhas}/${atual.totalImagens} imagens tratadas';
+          return '$tratadas/$totalImagens imagens tratadas';
         }
-        return '${atual.pendentes} imagens aguardando tratamento';
+        return '${(totalImagens - tratadas).clamp(0, totalImagens)} imagens aguardando tratamento';
       case StatusLoteCapturas.concluido:
         return 'Análise concluída';
       case StatusLoteCapturas.falha:
@@ -409,6 +410,14 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
         );
 
         try {
+          final resultadosAnteriores =
+              _resultadosPorLote[id]?.values.toList(growable: false) ??
+              const <ResultadoAnaliseCaptura>[];
+          final concluidosAnteriores = resultadosAnteriores
+              .where((resultado) => !_resultadoIndicaFalha(resultado))
+              .length;
+          final falhasAnteriores =
+              resultadosAnteriores.length - concluidosAnteriores;
           final resultados = await CapturaIaService.instance.analisarImagens(
             imagens: _imagensPorLote[id]!,
             roteiroId: lote.roteiroId,
@@ -416,17 +425,26 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
             aoAtualizarProgresso: (progresso) {
               final atual = lotePorId(id);
               if (atual == null || atual.estaConcluido) return;
-              final concluidosAnteriores = _resultadosPorLote[id]?.length ?? 0;
+              final total = atual.totalImagens;
+              final concluidos = (concluidosAnteriores + progresso.concluidos)
+                  .clamp(0, total)
+                  .toInt();
+              final falhas = (falhasAnteriores + progresso.falhas)
+                  .clamp(0, total - concluidos)
+                  .toInt();
+              final processando = progresso.processando
+                  .clamp(0, total - concluidos - falhas)
+                  .toInt();
               _atualizarLote(
                 id,
                 atual.copyWith(
                   progresso: ProgressoAnaliseImagem(
                     loteId: progresso.loteId,
-                    totalImagens: atual.totalImagens,
-                    pendentes: progresso.pendentes,
-                    processando: progresso.processando,
-                    concluidos: concluidosAnteriores + progresso.concluidos,
-                    falhas: progresso.falhas,
+                    totalImagens: total,
+                    pendentes: total - concluidos - falhas - processando,
+                    processando: processando,
+                    concluidos: concluidos,
+                    falhas: falhas,
                   ),
                   status: StatusLoteCapturas.processando,
                 ),

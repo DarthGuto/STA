@@ -53,3 +53,13 @@ services:
           envVarKey: RENDER_EXTERNAL_URL
       - key: Email__ResetCodePepper
         generateValue: true
+      - key: Email__From
+        value: onboarding@resend.dev
+      - key: Email__Resend__ApiKey
+        sync: false
+      - key: Google__ClientId
+        sync: false
+      - key: Facebook__AppId
+        sync: false
+      - key: Facebook__AppSecret
+        sync: false

@@ -229,7 +229,7 @@ public static class AuthEndpoints
                 return Results.BadRequest(new { mensagem = "IdToken do Google é obrigatório." });
             }
 
-            var client = httpClientFactory.CreateClient();
+            var client = httpClientFactory.CreateClient("ProviderAuth");
             var url = $"https://oauth2.googleapis.com/tokeninfo?id_token={Uri.EscapeDataString(request.IdToken.Trim())}";
 
             GoogleTokenInfo? payload;
@@ -262,8 +262,15 @@ public static class AuthEndpoints
             }
 
             var clientIdConfigurado = config["Google:ClientId"];
-            if (!string.IsNullOrWhiteSpace(clientIdConfigurado) &&
-                !string.Equals(payload.Audience, clientIdConfigurado, StringComparison.Ordinal))
+            if (string.IsNullOrWhiteSpace(clientIdConfigurado))
+            {
+                return Results.Problem(
+                    title: "Login Google não configurado",
+                    detail: "Configure Google:ClientId com o ID OAuth do cliente servidor.",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            if (!string.Equals(payload.Audience, clientIdConfigurado, StringComparison.Ordinal))
             {
                 return Results.Unauthorized();
             }
@@ -303,6 +310,110 @@ public static class AuthEndpoints
 
             await db.SaveChangesAsync(ct);
 
+            return GerarRespostaToken(ConstruirClaimsUsuario(usuario), config);
+        });
+
+        group.MapPost("/facebook", async (
+            FacebookLoginRequest request,
+            StaDbContext db,
+            IConfiguration config,
+            IHttpClientFactory httpClientFactory,
+            CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.AccessToken))
+                return Results.BadRequest(new { mensagem = "Token do Facebook é obrigatório." });
+
+            var appId = config["Facebook:AppId"];
+            var appSecret = config["Facebook:AppSecret"];
+            if (string.IsNullOrWhiteSpace(appId) || string.IsNullOrWhiteSpace(appSecret))
+            {
+                return Results.Problem(
+                    title: "Login Facebook não configurado",
+                    detail: "Configure Facebook:AppId e Facebook:AppSecret no ambiente da API.",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            var client = httpClientFactory.CreateClient("ProviderAuth");
+            FacebookDebugToken? tokenInfo;
+            try
+            {
+                var appAccessToken = Uri.EscapeDataString($"{appId}|{appSecret}");
+                var debugUrl = "https://graph.facebook.com/debug_token"
+                    + $"?input_token={Uri.EscapeDataString(request.AccessToken.Trim())}"
+                    + $"&access_token={appAccessToken}";
+                var debugResponse = await client.GetFromJsonAsync<FacebookDebugTokenResponse>(debugUrl, ct);
+                tokenInfo = debugResponse?.Data;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+            {
+                return Results.Problem(
+                    title: "Falha ao validar token Facebook",
+                    detail: "Não foi possível comunicar com o serviço de autenticação da Meta.",
+                    statusCode: StatusCodes.Status502BadGateway);
+            }
+
+            if (tokenInfo is null || !tokenInfo.IsValid ||
+                !string.Equals(tokenInfo.AppId, appId, StringComparison.Ordinal) ||
+                string.IsNullOrWhiteSpace(tokenInfo.UserId))
+                return Results.Unauthorized();
+
+            FacebookProfile? perfil;
+            try
+            {
+                using var profileRequest = new HttpRequestMessage(
+                    HttpMethod.Get,
+                    "https://graph.facebook.com/me?fields=id,name,email,picture.type(large)");
+                profileRequest.Headers.Authorization =
+                    new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", request.AccessToken.Trim());
+                using var profileResponse = await client.SendAsync(profileRequest, ct);
+                if (!profileResponse.IsSuccessStatusCode)
+                    return Results.Unauthorized();
+                perfil = await profileResponse.Content.ReadFromJsonAsync<FacebookProfile>(cancellationToken: ct);
+            }
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+            {
+                return Results.Problem(
+                    title: "Falha ao consultar perfil Facebook",
+                    detail: "Não foi possível confirmar os dados da conta Meta.",
+                    statusCode: StatusCodes.Status502BadGateway);
+            }
+
+            if (perfil is null || !string.Equals(perfil.Id, tokenInfo.UserId, StringComparison.Ordinal))
+                return Results.Unauthorized();
+            if (string.IsNullOrWhiteSpace(perfil.Email) || !perfil.Email.Contains('@'))
+                return Results.BadRequest(new { mensagem = "A conta Facebook precisa compartilhar um e-mail válido para entrar no Simple Trip." });
+
+            var emailNormalizado = NormalizarEmail(perfil.Email);
+            var usuario = await db.Usuarios.FirstOrDefaultAsync(
+                u => u.FacebookSubjectId == perfil.Id || u.Email == emailNormalizado,
+                ct);
+
+            if (usuario is null)
+            {
+                usuario = new Usuario
+                {
+                    Email = emailNormalizado,
+                    Nome = string.IsNullOrWhiteSpace(perfil.Name)
+                        ? emailNormalizado.Split('@')[0]
+                        : perfil.Name.Trim(),
+                    FacebookSubjectId = perfil.Id,
+                    AvatarUrl = perfil.Picture?.Data?.Url,
+                    CriadoEm = DateTimeOffset.UtcNow,
+                    UltimoLoginEm = DateTimeOffset.UtcNow
+                };
+                db.Usuarios.Add(usuario);
+            }
+            else
+            {
+                if (usuario.FacebookSubjectId is not null && usuario.FacebookSubjectId != perfil.Id)
+                    return Results.Conflict(new { mensagem = "Este e-mail já está associado a outro perfil Facebook." });
+                usuario.FacebookSubjectId = perfil.Id;
+                if (!string.IsNullOrWhiteSpace(perfil.Name)) usuario.Nome = perfil.Name.Trim();
+                usuario.AvatarUrl = perfil.Picture?.Data?.Url ?? usuario.AvatarUrl;
+                usuario.UltimoLoginEm = DateTimeOffset.UtcNow;
+            }
+
+            await db.SaveChangesAsync(ct);
             return GerarRespostaToken(ConstruirClaimsUsuario(usuario), config);
         });
     }
@@ -383,6 +494,19 @@ public static class AuthEndpoints
         [JsonPropertyName("aud")]
         public string? Audience { get; init; }
     }
+
+    private sealed record FacebookDebugTokenResponse(FacebookDebugToken? Data);
+    private sealed record FacebookDebugToken(
+        [property: JsonPropertyName("is_valid")] bool IsValid,
+        [property: JsonPropertyName("app_id")] string? AppId,
+        [property: JsonPropertyName("user_id")] string? UserId);
+    private sealed record FacebookProfile(
+        string? Id,
+        string? Name,
+        string? Email,
+        FacebookPicture? Picture);
+    private sealed record FacebookPicture(FacebookPictureData? Data);
+    private sealed record FacebookPictureData(string? Url);
 }
 
 public sealed record TokenRequest(string? Usuario, string ChaveAcesso);
@@ -392,6 +516,7 @@ public sealed record RegistrarRequest(string Email, string Senha, string? Nome);
 public sealed record LoginRequest(string Email, string Senha);
 
 public sealed record GoogleLoginRequest(string IdToken);
+public sealed record FacebookLoginRequest(string AccessToken);
 public sealed record PasswordResetRequest(string Email);
 public sealed record PasswordResetCompleteRequest(string Email, string Codigo, string NovaSenha);
 

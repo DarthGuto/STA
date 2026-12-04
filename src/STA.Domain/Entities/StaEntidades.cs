@@ -85,6 +85,7 @@ public sealed class Usuario
     public DateTimeOffset? ExpiraCodigoRedefinicaoSenhaEm { get; set; }
     public int TentativasCodigoRedefinicaoSenha { get; set; }
     public string? GoogleSubjectId { get; set; }
+    public string? FacebookSubjectId { get; set; }
     public string? AvatarUrl { get; set; }
     public DateTimeOffset CriadoEm { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? UltimoLoginEm { get; set; }

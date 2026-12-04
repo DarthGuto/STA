@@ -455,7 +455,7 @@ class StaApp extends StatelessWidget {
       builder: (context, _) {
         return MaterialApp(
           navigatorKey: _staNavigatorKey,
-          title: 'Roteiros',
+          title: 'Simple Trip',
           debugShowCheckedModeBanner: false,
           theme: ThemeData(
             useMaterial3: true,
@@ -656,9 +656,7 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
         nome: resultado.nome,
         subtitulo: resultado.subtitulo,
         localNome: resultado.localNome,
-        bairroOuRegiao: resultado.bairroOuRegiao.isNotEmpty
-            ? resultado.bairroOuRegiao
-            : 'A confirmar',
+        bairroOuRegiao: resultado.bairroOuRegiao,
         endereco: resultado.endereco,
         latitude: 0,
         longitude: 0,
@@ -712,6 +710,122 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
     setState(() {
       if (!_itensDestacados.add(id)) _itensDestacados.remove(id);
     });
+  }
+
+  Future<void> _criarRoteiroEIncluirDestacados() async {
+    if (_itensDestacados.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Destaque pelo menos um item para continuar.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final tituloController = TextEditingController();
+    final destinoController = TextEditingController();
+    final state = StaAppState.instance;
+    final novoRoteiro = await showModalBottomSheet<RoteiroModel>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          24,
+          22,
+          24,
+          24 + MediaQuery.of(sheetContext).viewInsets.bottom,
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Criar novo roteiro',
+                style: TextStyle(
+                  color: AppColors.textDark,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: tituloController,
+                autofocus: true,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Nome do roteiro',
+                  hintText: 'Ex.: Japão em outubro',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: destinoController,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Destino',
+                  hintText: 'Cidade, estado ou país',
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                      child: const Text('Cancelar'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.activeAction,
+                      ),
+                      onPressed: () {
+                        final titulo = tituloController.text.trim();
+                        if (titulo.isEmpty) {
+                          ScaffoldMessenger.of(sheetContext).showSnackBar(
+                            const SnackBar(
+                              content: Text('Informe um nome para o roteiro.'),
+                            ),
+                          );
+                          return;
+                        }
+                        Navigator.of(sheetContext).pop(
+                          RoteiroModel(
+                            id: 'rot-${DateTime.now().microsecondsSinceEpoch}',
+                            titulo: titulo,
+                            destino: destinoController.text.trim(),
+                            dias: 7,
+                            isFavorito: state.roteiros.isEmpty,
+                          ),
+                        );
+                      },
+                      child: const Text('Criar e incluir'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    tituloController.dispose();
+    destinoController.dispose();
+
+    if (novoRoteiro == null || !mounted) return;
+    state.criarRoteiro(novoRoteiro);
+    setState(() => _roteiroDestinoId = novoRoteiro.id);
+    _salvar(incluirDestacadosNoRoteiro: true);
   }
 
   Future<void> _editarItem(_ItemRevisaoLote entrada) async {
@@ -873,7 +987,7 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
               child: Material(
                 color: _itensDestacados.contains(entrada.item.id)
-                    ? AppColors.tealPrimary.withValues(alpha: 0.12)
+                    ? AppColors.activePrimary.withValues(alpha: 0.12)
                     : AppColors.cardSurface,
                 borderRadius: BorderRadius.circular(16),
                 child: InkWell(
@@ -919,18 +1033,28 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
                                 ),
                               ),
                               const SizedBox(height: 3),
-                              AcaoLocalizacao(
-                                item: entrada.item,
-                                child: Text(
-                                  entrada.item.bairroOuRegiao,
-                                  style: TextStyle(
-                                    color: AppColors.textDark.withValues(
-                                      alpha: 0.7,
+                              entrada.item.bairroOuRegiao.trim().isNotEmpty
+                                  ? AcaoLocalizacao(
+                                      item: entrada.item,
+                                      child: Text(
+                                        entrada.item.bairroOuRegiao,
+                                        style: TextStyle(
+                                          color: AppColors.textDark.withValues(
+                                            alpha: 0.7,
+                                          ),
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                    )
+                                  : Text(
+                                      entrada.item.categoria.label,
+                                      style: TextStyle(
+                                        color: AppColors.textDark.withValues(
+                                          alpha: 0.7,
+                                        ),
+                                        fontSize: 12.5,
+                                      ),
                                     ),
-                                    fontSize: 12.5,
-                                  ),
-                                ),
-                              ),
                               if (entrada.aviso != null &&
                                   entrada.aviso!.trim().isNotEmpty)
                                 Text(
@@ -958,15 +1082,14 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
                           color: AppColors.activePrimary,
                         ),
                         const SizedBox(width: 4),
-                        Icon(
-                          _itensDestacados.contains(entrada.item.id)
-                              ? Icons.auto_awesome_rounded
-                              : Icons.circle_outlined,
-                          color: _itensDestacados.contains(entrada.item.id)
-                              ? AppColors.activePrimary
-                              : AppColors.borderSubtle,
-                          size: 22,
-                        ),
+                        if (_itensDestacados.contains(entrada.item.id))
+                          Icon(
+                            Icons.auto_awesome_rounded,
+                            color: AppColors.activePrimary,
+                            size: 22,
+                          )
+                        else
+                          const SizedBox(width: 22, height: 22),
                       ],
                     ),
                   ),
@@ -1079,12 +1202,19 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
                           Expanded(
                             flex: 2,
                             child: FilledButton(
-                              onPressed: () =>
-                                  _salvar(incluirDestacadosNoRoteiro: true),
+                              onPressed: roteiros.isEmpty
+                                  ? _criarRoteiroEIncluirDestacados
+                                  : () => _salvar(
+                                      incluirDestacadosNoRoteiro: true,
+                                    ),
                               style: FilledButton.styleFrom(
                                 backgroundColor: AppColors.activeAction,
                               ),
-                              child: const Text('Incluir destacados'),
+                              child: Text(
+                                roteiros.isEmpty
+                                    ? 'Criar novo roteiro'
+                                    : 'Incluir destacados',
+                              ),
                             ),
                           ),
                         ],

@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:frontend/services/auth_service.dart';
+import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 
 class LoginScreen extends StatefulWidget {
   final ValueChanged<StaAuthSession> onAuthenticated;
@@ -22,11 +25,25 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _processando = false;
   String? _mensagemErro;
 
+  static const _googleServerClientId = String.fromEnvironment(
+    'GOOGLE_SERVER_CLIENT_ID',
+  );
+  static const _googleIosClientId = String.fromEnvironment(
+    'GOOGLE_IOS_CLIENT_ID',
+  );
+  static const _facebookAppId = String.fromEnvironment('FACEBOOK_APP_ID');
+  static Future<void>? _googleInitialization;
+
   static const _corFundo = Color(0xFFF6F2E9);
   static const _corCartao = Color(0xFFFCF9F2);
   static const _corPrincipal = Color(0xFF0E6E78);
   static const _corTexto = Color(0xFF162628);
   static const _corBorda = Color(0xFFE7DFD0);
+
+  bool get _suportaLoginSocial =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android);
 
   @override
   void dispose() {
@@ -90,6 +107,101 @@ class _LoginScreenState extends State<LoginScreen> {
           _processando = false;
         });
       }
+    }
+  }
+
+  Future<void> _entrarComGoogle() async {
+    if (_googleServerClientId.isEmpty ||
+        (defaultTargetPlatform == TargetPlatform.iOS &&
+            _googleIosClientId.isEmpty)) {
+      setState(() {
+        _mensagemErro =
+            'O login Google ainda precisa dos IDs OAuth de iOS e servidor.';
+      });
+      return;
+    }
+    setState(() {
+      _processando = true;
+      _mensagemErro = null;
+    });
+    try {
+      _googleInitialization ??= GoogleSignIn.instance.initialize(
+        clientId: defaultTargetPlatform == TargetPlatform.iOS
+            ? _googleIosClientId
+            : null,
+        serverClientId: _googleServerClientId,
+      );
+      await _googleInitialization;
+      final conta = await GoogleSignIn.instance.authenticate();
+      final idToken = conta.authentication.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw const StaAuthException(
+          'O Google não retornou um token de identidade. Confira a configuração OAuth.',
+        );
+      }
+      final sessao = await StaAuthService.instance.entrarComGoogle(
+        idToken: idToken,
+        email: conta.email,
+      );
+      if (mounted) widget.onAuthenticated(sessao);
+    } on StaAuthException catch (erro) {
+      if (mounted) setState(() => _mensagemErro = erro.message);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _mensagemErro = 'Não foi possível entrar com Google. Confira a configuração OAuth e tente novamente.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _processando = false);
+    }
+  }
+
+  Future<void> _entrarComFacebook() async {
+    if (_facebookAppId.isEmpty) {
+      setState(() {
+        _mensagemErro = 'O login Facebook aguarda o App ID e o Client Token do Meta Developers.';
+      });
+      return;
+    }
+    setState(() {
+      _processando = true;
+      _mensagemErro = null;
+    });
+    try {
+      final resultado = await FacebookAuth.instance.login(
+        permissions: const ['email', 'public_profile'],
+        loginTracking: LoginTracking.enabled,
+      );
+      if (resultado.status != LoginStatus.success ||
+          resultado.accessToken == null) {
+        if (resultado.status == LoginStatus.cancelled) return;
+        throw const StaAuthException('O Facebook não concluiu a autenticação.');
+      }
+      final perfil = await FacebookAuth.instance.getUserData(
+        fields: 'name,email',
+      );
+      final email = perfil['email']?.toString().trim() ?? '';
+      if (email.isEmpty) {
+        throw const StaAuthException(
+          'O Facebook não forneceu um e-mail. Autorize o compartilhamento de e-mail ou use outro método de acesso.',
+        );
+      }
+      final sessao = await StaAuthService.instance.entrarComFacebook(
+        accessToken: resultado.accessToken!.tokenString,
+        email: email,
+      );
+      if (mounted) widget.onAuthenticated(sessao);
+    } on StaAuthException catch (erro) {
+      if (mounted) setState(() => _mensagemErro = erro.message);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _mensagemErro = 'Não foi possível entrar com Facebook. Confira a configuração do app Meta e tente novamente.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _processando = false);
     }
   }
 
@@ -295,7 +407,57 @@ class _LoginScreenState extends State<LoginScreen> {
                           height: 1.4,
                         ),
                       ),
-                      const SizedBox(height: 28),
+                      if (_suportaLoginSocial) ...[
+                        const SizedBox(height: 20),
+                        SizedBox(
+                          height: 50,
+                          child: OutlinedButton.icon(
+                            onPressed: _processando ? null : _entrarComGoogle,
+                            icon: const Icon(
+                              Icons.account_circle_outlined,
+                              size: 23,
+                            ),
+                            label: const Text('Continuar com Google'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: _corTexto,
+                              side: const BorderSide(color: _corBorda),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(15),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 50,
+                          child: OutlinedButton.icon(
+                            onPressed: _processando ? null : _entrarComFacebook,
+                            icon: const Icon(Icons.facebook, size: 22),
+                            label: const Text('Continuar com Facebook'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: _corTexto,
+                              side: const BorderSide(color: _corBorda),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(15),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        const Row(
+                          children: [
+                            Expanded(child: Divider()),
+                            Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 12),
+                              child: Text('ou use seu e-mail'),
+                            ),
+                            Expanded(child: Divider()),
+                          ],
+                        ),
+                        const SizedBox(height: 28),
+                      ] else ...[
+                        const SizedBox(height: 28),
+                      ],
                       if (_criandoConta) ...[
                         TextFormField(
                           controller: _nomeController,

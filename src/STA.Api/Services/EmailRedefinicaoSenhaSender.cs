@@ -1,5 +1,5 @@
-using System.Net;
-using System.Net.Mail;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 
 namespace STA.Api.Services;
 
@@ -8,50 +8,50 @@ public interface IEmailRedefinicaoSenhaSender
     Task<bool> EnviarCodigoAsync(string email, string codigo, CancellationToken cancellationToken);
 }
 
-public sealed class EmailRedefinicaoSenhaSender(IConfiguration configuration, ILogger<EmailRedefinicaoSenhaSender> logger)
+public sealed class EmailRedefinicaoSenhaSender(
+    IConfiguration configuration,
+    IHttpClientFactory httpClientFactory,
+    ILogger<EmailRedefinicaoSenhaSender> logger)
     : IEmailRedefinicaoSenhaSender
 {
-    public async Task<bool> EnviarCodigoAsync(string email, string codigo, CancellationToken cancellationToken)
+    public async Task<bool> EnviarCodigoAsync(
+        string email,
+        string codigo,
+        CancellationToken cancellationToken)
     {
-        var host = configuration["Email:Smtp:Host"];
-        var from = configuration["Email:From"];
-        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(from))
+        var apiKey = configuration["Email:Resend:ApiKey"];
+        var from = configuration["Email:From"] ?? "onboarding@resend.dev";
+        if (string.IsNullOrWhiteSpace(apiKey))
         {
-            logger.LogWarning("E-mail de redefinição não enviado: SMTP não configurado.");
+            logger.LogWarning("E-mail de redefinição não enviado: chave Resend não configurada.");
             return false;
         }
 
-        var port = int.TryParse(configuration["Email:Smtp:Port"], out var configuredPort)
-            ? configuredPort
-            : 587;
-        using var message = new MailMessage(from, email)
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            "https://api.resend.com/emails");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        request.Content = JsonContent.Create(new
         {
-            Subject = "Código para redefinir sua senha STA",
-            Body = $"Seu código de redefinição é {codigo}. Ele expira em 20 minutos.",
-            IsBodyHtml = false
-        };
-        using var client = new SmtpClient(host, port)
-        {
-            EnableSsl = !bool.TryParse(configuration["Email:Smtp:EnableSsl"], out var ssl) || ssl,
-            DeliveryMethod = SmtpDeliveryMethod.Network
-        };
-
-        var user = configuration["Email:Smtp:User"];
-        var password = configuration["Email:Smtp:Password"];
-        if (!string.IsNullOrWhiteSpace(user))
-        {
-            client.Credentials = new NetworkCredential(user, password);
-        }
+            from,
+            to = new[] { email },
+            subject = "Código para redefinir sua senha Simple Trip",
+            text = $"Seu código de redefinição é {codigo}. Ele expira em 20 minutos."
+        });
 
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            await client.SendMailAsync(message, cancellationToken);
-            return true;
+            using var response = await httpClientFactory.CreateClient("Resend").SendAsync(request, cancellationToken);
+            if (response.IsSuccessStatusCode) return true;
+
+            logger.LogWarning(
+                "Resend recusou o e-mail de redefinição (HTTP {StatusCode}).",
+                (int)response.StatusCode);
+            return false;
         }
-        catch (Exception exception) when (exception is SmtpException or InvalidOperationException)
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
-            logger.LogError(exception, "Falha ao enviar código de redefinição de senha.");
+            logger.LogError(exception, "Falha de comunicação ao enviar código de redefinição via Resend.");
             return false;
         }
     }
