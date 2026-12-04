@@ -50,6 +50,11 @@ O iOS/Android agora falha com uma mensagem clara quando a URL não foi incluída
 - Use chave de IA de desenvolvimento no `sta-ai-stage`; a imagem/segredo não é incluído no app.
 - A criação de produção, a importação de dados e qualquer troca de DNS ficam fora deste primeiro deploy.
 
+## Antes de produção
+
+- Rotacionar a senha do usuário PostgreSQL Neon usado pelo stage e atualizar a connection string local e do Render. A URL de stage apareceu nos logs durante a configuração; não reutilizar essa credencial em produção.
+- Criar credenciais e banco separados para produção. Nunca copiar os segredos de stage para o ambiente de produção.
+
 ## Observação sobre o plano gratuito
 
 O Render suspende serviços web gratuitos após 15 minutos sem tráfego e informa que o retorno pode levar cerca de um minuto. O timeout do login foi ampliado para 90 segundos para tolerar a primeira chamada após suspensão. Esse plano serve para stage e tem latência de retomada; não deve ser usado para produção. O Neon permanece como banco gerenciado separado.

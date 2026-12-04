@@ -84,9 +84,9 @@ builder.Services.AddCors(options =>
     });
 });
 
-var connectionString = builder.Configuration.GetConnectionString("Default")
+var connectionString = DatabaseConnectionStringResolver.Resolve()
+    ?? builder.Configuration.GetConnectionString("Default")
     ?? builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? DatabaseConnectionStringResolver.Resolve()
     ?? throw new InvalidOperationException("ConnectionStrings:Default não configurada.");
 
 builder.Services.AddDbContext<StaDbContext>(options =>
