@@ -301,6 +301,7 @@ public sealed class JobAnaliseImagem
     public long? TempoProcessamentoMs { get; set; }
     public int InputTokens { get; set; }
     public int OutputTokens { get; set; }
+    public string? TextoOcr { get; set; }
 
     public DateTimeOffset CriadoEm { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? IniciadoEm { get; set; }

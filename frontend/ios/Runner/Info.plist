@@ -67,6 +67,8 @@
 	<string>O STA acessa suas fotos para selecionar imagens e analisar informações de viagem.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>O STA pode salvar imagens capturadas quando você solicitar.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>O Simple Trip usa sua localização apenas para identificar o país atual e exibir os contatos de assistência consular correspondentes.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

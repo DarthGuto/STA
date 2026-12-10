@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -27,6 +28,9 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _criandoConta = false;
   bool _mostrarSenha = false;
   bool _processando = false;
+  int _segundosProcessando = 0;
+  Timer? _timerProcessando;
+  int _tentativaAtivaId = 0;
   String? _mensagemErro;
 
   static const _googleServerClientId = String.fromEnvironment(
@@ -50,12 +54,68 @@ class _LoginScreenState extends State<LoginScreen> {
           defaultTargetPlatform == TargetPlatform.android);
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(StaAuthService.instance.acordarApi());
+  }
+
+  @override
   void dispose() {
+    _timerProcessando?.cancel();
     _nomeController.dispose();
     _emailController.dispose();
     _senhaController.dispose();
     _confirmacaoSenhaController.dispose();
     super.dispose();
+  }
+
+  int _iniciarProcessamento() {
+    _timerProcessando?.cancel();
+    final tentativa = ++_tentativaAtivaId;
+    setState(() {
+      _processando = true;
+      _segundosProcessando = 0;
+      _mensagemErro = null;
+    });
+    _timerProcessando = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_processando) return;
+      setState(() => _segundosProcessando++);
+    });
+    return tentativa;
+  }
+
+  void _encerrarProcessamento(int tentativa) {
+    if (tentativa != _tentativaAtivaId) return;
+    _timerProcessando?.cancel();
+    _timerProcessando = null;
+    if (mounted) {
+      setState(() {
+        _processando = false;
+        _segundosProcessando = 0;
+      });
+    }
+  }
+
+  void _cancelarProcessamento() {
+    _tentativaAtivaId++;
+    _timerProcessando?.cancel();
+    _timerProcessando = null;
+    setState(() {
+      _processando = false;
+      _segundosProcessando = 0;
+    });
+  }
+
+  String get _mensagemProgressoLogin {
+    if (_segundosProcessando < 4) {
+      return _criandoConta
+          ? 'Preparando sua conta...'
+          : 'Conectando sua conta...';
+    }
+    if (_segundosProcessando < 15) {
+      return 'Acordando o servidor, só mais alguns segundos...';
+    }
+    return 'O servidor está iniciando após um período inativo. Isso pode levar até 1 minuto.';
   }
 
   Future<void> _enviarFormulario() async {
@@ -65,10 +125,7 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    setState(() {
-      _processando = true;
-      _mensagemErro = null;
-    });
+    final tentativa = _iniciarProcessamento();
 
     try {
       final servico = StaAuthService.instance;
@@ -84,13 +141,13 @@ class _LoginScreenState extends State<LoginScreen> {
               senha: _senhaController.text,
             );
 
-      if (!mounted) {
+      if (!mounted || tentativa != _tentativaAtivaId) {
         return;
       }
 
       widget.onAuthenticated(sessao);
     } on StaAuthException catch (erro) {
-      if (!mounted) {
+      if (!mounted || tentativa != _tentativaAtivaId) {
         return;
       }
 
@@ -98,7 +155,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _mensagemErro = erro.message;
       });
     } catch (_) {
-      if (!mounted) {
+      if (!mounted || tentativa != _tentativaAtivaId) {
         return;
       }
 
@@ -106,11 +163,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _mensagemErro = 'Não foi possível concluir o acesso. Tente novamente.';
       });
     } finally {
-      if (mounted) {
-        setState(() {
-          _processando = false;
-        });
-      }
+      _encerrarProcessamento(tentativa);
     }
   }
 
@@ -124,10 +177,7 @@ class _LoginScreenState extends State<LoginScreen> {
       });
       return;
     }
-    setState(() {
-      _processando = true;
-      _mensagemErro = null;
-    });
+    final tentativa = _iniciarProcessamento();
     try {
       _googleInitialization ??= GoogleSignIn.instance.initialize(
         clientId: defaultTargetPlatform == TargetPlatform.iOS
@@ -147,17 +197,21 @@ class _LoginScreenState extends State<LoginScreen> {
         idToken: idToken,
         email: conta.email,
       );
-      if (mounted) widget.onAuthenticated(sessao);
+      if (mounted && tentativa == _tentativaAtivaId) {
+        widget.onAuthenticated(sessao);
+      }
     } on StaAuthException catch (erro) {
-      if (mounted) setState(() => _mensagemErro = erro.message);
+      if (mounted && tentativa == _tentativaAtivaId) {
+        setState(() => _mensagemErro = erro.message);
+      }
     } catch (_) {
-      if (mounted) {
+      if (mounted && tentativa == _tentativaAtivaId) {
         setState(
           () => _mensagemErro = 'Não foi possível entrar com Google. Confira a configuração OAuth e tente novamente.',
         );
       }
     } finally {
-      if (mounted) setState(() => _processando = false);
+      _encerrarProcessamento(tentativa);
     }
   }
 
@@ -168,10 +222,7 @@ class _LoginScreenState extends State<LoginScreen> {
       });
       return;
     }
-    setState(() {
-      _processando = true;
-      _mensagemErro = null;
-    });
+    final tentativa = _iniciarProcessamento();
     try {
       final nonceBruto = await StaAuthService.instance
           .solicitarNonceLoginFacebook();
@@ -202,17 +253,21 @@ class _LoginScreenState extends State<LoginScreen> {
         accessToken: accessToken,
         identityToken: identityToken,
       );
-      if (mounted) widget.onAuthenticated(sessao);
+      if (mounted && tentativa == _tentativaAtivaId) {
+        widget.onAuthenticated(sessao);
+      }
     } on StaAuthException catch (erro) {
-      if (mounted) setState(() => _mensagemErro = erro.message);
+      if (mounted && tentativa == _tentativaAtivaId) {
+        setState(() => _mensagemErro = erro.message);
+      }
     } catch (_) {
-      if (mounted) {
+      if (mounted && tentativa == _tentativaAtivaId) {
         setState(
           () => _mensagemErro = 'Não foi possível entrar com Facebook. Confira a configuração do app Meta e tente novamente.',
         );
       }
     } finally {
-      if (mounted) setState(() => _processando = false);
+      _encerrarProcessamento(tentativa);
     }
   }
 
@@ -382,9 +437,13 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                 ),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: _processando
+                      ? _buildEstadoConectando()
+                      : Form(
+                          key: _formKey,
+                          child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Container(
@@ -642,10 +701,88 @@ class _LoginScreenState extends State<LoginScreen> {
                     ],
                   ),
                 ),
+                ),
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildEstadoConectando() {
+    return Padding(
+      key: const ValueKey('estado_conectando_login'),
+      padding: const EdgeInsets.symmetric(vertical: 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 76,
+            height: 76,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: _corPrincipal.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: const Icon(
+              Icons.travel_explore_rounded,
+              color: _corPrincipal,
+              size: 38,
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            _criandoConta ? 'Criando sua conta' : 'Entrando no Simple Trip',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: _corTexto,
+              fontSize: 23,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            _mensagemProgressoLogin,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: _corTexto.withValues(alpha: 0.72),
+              fontSize: 15,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 28),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              minHeight: 6,
+              backgroundColor: _corPrincipal.withValues(alpha: 0.14),
+              valueColor: const AlwaysStoppedAnimation<Color>(_corPrincipal),
+            ),
+          ),
+          if (_segundosProcessando >= 4) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Tempo decorrido: ${_segundosProcessando}s',
+              style: TextStyle(
+                color: _corTexto.withValues(alpha: 0.52),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+          const SizedBox(height: 24),
+          TextButton(
+            onPressed: _cancelarProcessamento,
+            child: const Text(
+              'Cancelar',
+              style: TextStyle(
+                color: _corPrincipal,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

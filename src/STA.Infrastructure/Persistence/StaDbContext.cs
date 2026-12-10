@@ -196,6 +196,7 @@ public sealed class StaDbContext(DbContextOptions<StaDbContext> options) : DbCon
             entity.Property(x => x.CategoriaErroInterno).HasMaxLength(80);
             entity.Property(x => x.DetalheErroInterno).HasMaxLength(2000);
             entity.Property(x => x.ModeloEfetivo).HasMaxLength(160);
+            entity.Property(x => x.TextoOcr).HasColumnType("text");
 
             entity.HasOne(x => x.LoteAnaliseImagem)
                 .WithMany(l => l.Jobs)

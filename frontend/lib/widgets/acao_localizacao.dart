@@ -1,6 +1,11 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/preferencia_transporte_service.dart';
+import 'package:frontend/state/app_state.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class AcaoLocalizacao extends StatelessWidget {
@@ -68,16 +73,29 @@ class AcaoLocalizacao extends StatelessWidget {
         'https://www.google.com/maps/search/?api=1&query=$q',
       ),
     };
+    switch (escolha) {
+      case 'transporte:uber':
+        await _abrirUber(context, mapaPreferido);
+        return;
+      case 'transporte:noventaENove':
+        await _abrir99(context, mapaPreferido);
+        return;
+      case 'transporte:lyft':
+        await _abrirLyft(context, mapaPreferido);
+        return;
+      case 'transporte:cabify':
+        await _abrirCabify(context, mapaPreferido);
+        return;
+      case 'transporte:waze':
+        await _abrirWaze(context, mapaPreferido);
+        return;
+    }
+
     final uri = switch (escolha) {
       'mapa:apple' => Uri.parse('https://maps.apple.com/?q=$q'),
       'mapa:google' => Uri.parse(
         'https://www.google.com/maps/search/?api=1&query=$q',
       ),
-      'transporte:uber' => _linkUber(),
-      'transporte:noventaENove' => Uri(scheme: 'taxis99', host: 'call'),
-      'transporte:lyft' => _linkLyft(),
-      'transporte:cabify' => Uri(scheme: 'cabify'),
-      'transporte:waze' => _linkWaze(),
       _ => mapaPreferido,
     };
     try {
@@ -95,36 +113,269 @@ class AcaoLocalizacao extends StatelessWidget {
     }
   }
 
-  Uri _linkUber() {
-    final query = <String, String>{
-      'pickup': 'my_location',
-      'dropoff[nickname]': item.nome,
-      'dropoff[formatted_address]': _consulta,
-    };
-    if (item.latitude != 0 || item.longitude != 0) {
-      query['dropoff[latitude]'] = item.latitude.toString();
-      query['dropoff[longitude]'] = item.longitude.toString();
-    }
-    return Uri(scheme: 'uber', host: 'riderequest', queryParameters: query);
-  }
+  Future<({double lat, double lng})?> _geocodificarTexto(
+    String textoBusca,
+  ) async {
+    try {
+      final res = await const MethodChannel('sta/geocoder')
+          .invokeMapMethod<String, dynamic>('geocode', {'address': textoBusca});
+      final lat = (res?['latitude'] as num?)?.toDouble();
+      final lng = (res?['longitude'] as num?)?.toDouble();
+      if (lat != null && lng != null) return (lat: lat, lng: lng);
+    } catch (_) {}
 
-  Uri _linkLyft() {
-    final query = <String, String>{'id': 'lyft'};
-    if (item.latitude != 0 || item.longitude != 0) {
-      query['destination[latitude]'] = item.latitude.toString();
-      query['destination[longitude]'] = item.longitude.toString();
-    }
-    return Uri(scheme: 'lyft', host: 'ridetype', queryParameters: query);
-  }
-
-  Uri _linkWaze() {
-    if (item.latitude != 0 || item.longitude != 0) {
-      return Uri.https('waze.com', '/ul', {
-        'll': '${item.latitude},${item.longitude}',
-        'navigate': 'yes',
+    try {
+      final uri = Uri.https('nominatim.openstreetmap.org', '/search', {
+        'format': 'json',
+        'limit': '1',
+        'q': textoBusca,
       });
+      final resp = await http
+          .get(uri, headers: {'User-Agent': 'SimpleTripApp/1.0'})
+          .timeout(const Duration(seconds: 3));
+      if (resp.statusCode == 200) {
+        final lista = jsonDecode(resp.body);
+        if (lista is List && lista.isNotEmpty && lista.first is Map) {
+          final primeiro = lista.first as Map;
+          final lat = double.tryParse(primeiro['lat']?.toString() ?? '');
+          final lng = double.tryParse(primeiro['lon']?.toString() ?? '');
+          if (lat != null && lng != null) return (lat: lat, lng: lng);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<({double lat, double lng})?> _resolverCoordenadasSeNecessario() async {
+    if (item.latitude != 0 || item.longitude != 0) {
+      return (lat: item.latitude, lng: item.longitude);
     }
-    return Uri.https('waze.com', '/ul', {'q': _consulta, 'navigate': 'yes'});
+    final partes = partesLocalizacaoItem(item);
+    final destinoRoteiro = StaAppState.instance.roteiros
+        .where((r) => r.id == item.roteiroId)
+        .firstOrNull
+        ?.destino
+        .trim();
+    final consultas = <String>[
+      if (partes.isNotEmpty) partes.join(', ').trim(),
+      if (item.nome.trim().isNotEmpty && partes.isNotEmpty)
+        '${item.nome.trim()}, ${partes.first}',
+      if (item.nome.trim().isNotEmpty &&
+          destinoRoteiro != null &&
+          destinoRoteiro.isNotEmpty)
+        '${item.nome.trim()}, $destinoRoteiro',
+      if (item.nome.trim().isNotEmpty) item.nome.trim(),
+    ];
+
+    final vistas = <String>{};
+    for (final textoBusca in consultas) {
+      if (textoBusca.isEmpty || !vistas.add(textoBusca.toLowerCase())) continue;
+      final coords = await _geocodificarTexto(textoBusca);
+      if (coords != null) {
+        debugPrint('Geocodificado [$textoBusca] -> ${coords.lat},${coords.lng}');
+        return coords;
+      }
+    }
+    debugPrint('Geocoding sem resultado para [${item.nome}]');
+    return null;
+  }
+
+  String _montarQueryUber({double? lat, double? lng}) {
+    final endereco = partesLocalizacaoItem(item).join(', ').trim();
+    final params = <String, String>{
+      'action': 'setPickup',
+      'pickup': 'my_location',
+      if (item.nome.trim().isNotEmpty) 'dropoff[nickname]': item.nome.trim(),
+      if (endereco.isNotEmpty || lat != null)
+        'dropoff[formatted_address]':
+            endereco.isNotEmpty ? endereco : _consulta,
+      if (lat != null && lng != null) ...{
+        'dropoff[latitude]': lat.toString(),
+        'dropoff[longitude]': lng.toString(),
+      },
+    };
+    return params.entries
+        .map((e) => '${e.key}=${Uri.encodeComponent(e.value)}')
+        .join('&');
+  }
+
+  Future<void> _abrirUber(BuildContext context, Uri mapaPreferido) async {
+    final coords = await _resolverCoordenadasSeNecessario();
+    final query = _montarQueryUber(lat: coords?.lat, lng: coords?.lng);
+    final universal = Uri.parse('https://m.uber.com/ul/?$query');
+    final nativo = Uri.parse('uber://riderequest?$query');
+
+    try {
+      final abriuUniversal = await launchUrl(
+        universal,
+        mode: LaunchMode.externalNonBrowserApplication,
+      );
+      if (abriuUniversal) return;
+      final abriuNativo = await launchUrl(
+        nativo,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!abriuNativo && context.mounted) {
+        await launchUrl(mapaPreferido, mode: LaunchMode.platformDefault);
+      }
+    } catch (erro) {
+      debugPrint('Não foi possível abrir o Uber: $erro');
+      if (context.mounted) {
+        await launchUrl(mapaPreferido, mode: LaunchMode.platformDefault);
+      }
+    }
+  }
+
+  Future<void> _lancarComFallback(
+    BuildContext context,
+    Uri uri,
+    Uri mapaPreferido, {
+    LaunchMode modoPrimario = LaunchMode.externalApplication,
+    Uri? fallbackSecundario,
+    LaunchMode modoSecundario = LaunchMode.externalApplication,
+  }) async {
+    debugPrint('Abrindo transporte: $uri');
+    try {
+      final abriu = await launchUrl(uri, mode: modoPrimario);
+      if (abriu) return;
+      if (fallbackSecundario != null) {
+        debugPrint('Tentando fallback de transporte: $fallbackSecundario');
+        final abriuSecundario = await launchUrl(
+          fallbackSecundario,
+          mode: modoSecundario,
+        );
+        if (abriuSecundario) return;
+      }
+      if (context.mounted) {
+        await launchUrl(mapaPreferido, mode: LaunchMode.platformDefault);
+      }
+    } catch (erro) {
+      debugPrint('Não foi possível abrir o transporte ($uri): $erro');
+      if (fallbackSecundario != null) {
+        try {
+          final abriuSecundario = await launchUrl(
+            fallbackSecundario,
+            mode: modoSecundario,
+          );
+          if (abriuSecundario) return;
+        } catch (_) {}
+      }
+      if (context.mounted) {
+        await launchUrl(mapaPreferido, mode: LaunchMode.platformDefault);
+      }
+    }
+  }
+
+  Future<void> _abrir99(BuildContext context, Uri mapaPreferido) async {
+    final coords = await _resolverCoordenadasSeNecessario();
+    final endereco = partesLocalizacaoItem(item).join(', ').trim();
+    final titulo = item.nome.trim().isNotEmpty ? item.nome.trim() : endereco;
+    final params = <String, String>{
+      if (coords != null) ...{
+        'dropoff_latitude': coords.lat.toString(),
+        'dropoff_longitude': coords.lng.toString(),
+      },
+      if (titulo.isNotEmpty) 'dropoff_title': titulo,
+      if (endereco.isNotEmpty) 'dropoff_address': endereco,
+    };
+    final uri = Uri(
+      scheme: 'taxis99',
+      host: 'call',
+      queryParameters: params.isEmpty ? null : params,
+    );
+    await _lancarComFallback(context, uri, mapaPreferido);
+  }
+
+  Future<void> _abrirLyft(BuildContext context, Uri mapaPreferido) async {
+    final coords = await _resolverCoordenadasSeNecessario();
+    final endereco = partesLocalizacaoItem(item).join(', ').trim();
+    final params = <String, String>{
+      'id': 'lyft',
+      if (coords != null) ...{
+        'destination[latitude]': coords.lat.toString(),
+        'destination[longitude]': coords.lng.toString(),
+      },
+      if (endereco.isNotEmpty) 'destination[address]': endereco,
+    };
+    final query = params.entries
+        .map((e) => '${e.key}=${Uri.encodeComponent(e.value)}')
+        .join('&');
+    final universal = Uri(
+      scheme: 'https',
+      host: 'lyft.com',
+      path: '/ride',
+      query: query,
+    );
+    final nativo = Uri(scheme: 'lyft', host: 'ridetype', query: query);
+    await _lancarComFallback(
+      context,
+      universal,
+      mapaPreferido,
+      modoPrimario: LaunchMode.externalNonBrowserApplication,
+      fallbackSecundario: nativo,
+    );
+  }
+
+  Future<void> _abrirCabify(BuildContext context, Uri mapaPreferido) async {
+    final coords = await _resolverCoordenadasSeNecessario();
+    final endereco = partesLocalizacaoItem(item).join(', ').trim();
+    final nome = item.nome.trim().isNotEmpty ? item.nome.trim() : endereco;
+    final stop = <String, dynamic>{
+      if (coords != null) 'loc': [coords.lat, coords.lng],
+      if (nome.isNotEmpty) 'name': nome,
+      if (endereco.isNotEmpty) 'address': endereco,
+    };
+    final jsonQuery = stop.isEmpty
+        ? null
+        : 'json=${Uri.encodeComponent(jsonEncode({'stops': [stop]}))}';
+    final uri = jsonQuery == null
+        ? Uri(scheme: 'cabify')
+        : Uri(
+            scheme: 'cabify',
+            host: 'cabify',
+            path: '/journey',
+            query: jsonQuery,
+          );
+    final universal = jsonQuery == null
+        ? null
+        : Uri(
+            scheme: 'https',
+            host: 'cabify.com',
+            path: '/journey',
+            query: jsonQuery,
+          );
+    await _lancarComFallback(
+      context,
+      uri,
+      mapaPreferido,
+      fallbackSecundario: universal,
+    );
+  }
+
+  Future<void> _abrirWaze(BuildContext context, Uri mapaPreferido) async {
+    final coords = await _resolverCoordenadasSeNecessario();
+    final params = coords != null
+        ? {'ll': '${coords.lat},${coords.lng}', 'navigate': 'yes'}
+        : {'q': _consulta, 'navigate': 'yes'};
+    final universal = Uri.https('waze.com', '/ul', params);
+    final nativo = coords != null
+        ? Uri(
+            scheme: 'waze',
+            host: '',
+            query: 'll=${coords.lat},${coords.lng}&navigate=yes',
+          )
+        : Uri(
+            scheme: 'waze',
+            host: '',
+            query: 'q=${Uri.encodeComponent(_consulta)}&navigate=yes',
+          );
+    await _lancarComFallback(
+      context,
+      universal,
+      mapaPreferido,
+      modoPrimario: LaunchMode.externalNonBrowserApplication,
+      fallbackSecundario: nativo,
+    );
   }
 
   @override

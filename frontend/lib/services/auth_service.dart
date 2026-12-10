@@ -66,6 +66,52 @@ class StaAuthService extends ChangeNotifier {
   String? get emailAtual => estaAutenticado ? _emailAtual : null;
   String? get avatarUrl => estaAutenticado ? _avatarUrl : null;
 
+  String? get primeiroNome {
+    if (!estaAutenticado) return null;
+    final token = _accessToken;
+    if (token != null) {
+      final partes = token.split('.');
+      if (partes.length == 3) {
+        try {
+          final payloadBytes = base64Url.decode(
+            base64Url.normalize(partes[1]),
+          );
+          final payload = jsonDecode(utf8.decode(payloadBytes));
+          if (payload is Map<String, dynamic>) {
+            final bruto =
+                (payload['given_name'] ??
+                        payload['nome'] ??
+                        payload['name'] ??
+                        payload['unique_name'] ??
+                        payload['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname'] ??
+                        payload['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name'])
+                    ?.toString()
+                    .trim();
+            if (bruto != null && bruto.isNotEmpty && !bruto.contains('@')) {
+              final primeiro = bruto.split(RegExp(r'\s+')).first.trim();
+              if (primeiro.isNotEmpty) {
+                return '${primeiro[0].toUpperCase()}${primeiro.substring(1)}';
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    final email = _emailAtual?.trim();
+    if (email != null && email.contains('@')) {
+      final prefixo = email
+          .split('@')
+          .first
+          .split(RegExp(r'[._-]+'))
+          .first
+          .trim();
+      if (prefixo.isNotEmpty) {
+        return '${prefixo[0].toUpperCase()}${prefixo.substring(1)}';
+      }
+    }
+    return null;
+  }
+
   Future<List<String>> lerEmailsLembrados() async {
     try {
       final emailsSalvos =
@@ -103,6 +149,15 @@ class StaAuthService extends ChangeNotifier {
 
   Future<void> limparEmailsLembrados() async {
     await _preferencias.remove(_chaveEmailsLembrados);
+  }
+
+  Future<void> acordarApi() async {
+    try {
+      final uri = Uri.parse('${_resolverBaseUrl()}/health');
+      await http.get(uri).timeout(const Duration(seconds: 45));
+    } catch (_) {
+      // Pré-aquecimento silencioso: falhas são tratadas na tentativa real de login.
+    }
   }
 
   Future<StaAuthSession> entrar({

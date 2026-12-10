@@ -6,6 +6,13 @@ public interface IAnalisadorImagem
         byte[] imagem,
         string mimeType,
         CancellationToken cancellationToken = default);
+
+    Task<ResultadoAnaliseImagem> AnalisarImagemAsync(
+        byte[] imagem,
+        string mimeType,
+        string? textoOcr,
+        CancellationToken cancellationToken = default) =>
+        AnalisarImagemAsync(imagem, mimeType, cancellationToken);
 }
 
 public sealed record ResultadoAnaliseImagem(

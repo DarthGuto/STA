@@ -4,4 +4,10 @@
    <FileRef
       location = "group:Runner.xcodeproj">
    </FileRef>
+   <FileRef
+      location = "group:DebugLocations/brasil_jundiai.gpx">
+   </FileRef>
+   <FileRef
+      location = "group:DebugLocations/japao_shibuya.gpx">
+   </FileRef>
 </Workspace>

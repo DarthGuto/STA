@@ -27,9 +27,16 @@ public sealed class AiServiceClient : IAnalisadorImagem
         _logger = logger;
     }
 
+    public Task<ResultadoAnaliseImagem> AnalisarImagemAsync(
+        byte[] imagem,
+        string mimeType,
+        CancellationToken cancellationToken = default) =>
+        AnalisarImagemAsync(imagem, mimeType, null, cancellationToken);
+
     public async Task<ResultadoAnaliseImagem> AnalisarImagemAsync(
         byte[] imagem,
         string mimeType,
+        string? textoOcr,
         CancellationToken cancellationToken = default)
     {
         if (imagem.Length == 0)
@@ -44,6 +51,13 @@ public sealed class AiServiceClient : IAnalisadorImagem
         requisicao.Content = new ByteArrayContent(imagem);
         requisicao.Content.Headers.ContentType =
             new System.Net.Http.Headers.MediaTypeHeaderValue(mimeType);
+
+        if (!string.IsNullOrWhiteSpace(textoOcr))
+        {
+            var ocrBase64 = Convert.ToBase64String(
+                System.Text.Encoding.UTF8.GetBytes(textoOcr.Trim()));
+            requisicao.Headers.TryAddWithoutValidation("X-Texto-Ocr-Base64", ocrBase64);
+        }
 
         var token = _configuration["STA_AI_SERVICE_TOKEN"];
 

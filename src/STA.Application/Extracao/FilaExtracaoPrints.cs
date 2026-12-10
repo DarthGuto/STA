@@ -8,7 +8,8 @@ public sealed record ComandoExtracaoPrint(
     Guid RoteiroId,
     string NomeArquivoOriginal,
     string CaminhoArquivo,
-    string MimeType
+    string MimeType,
+    string? TextoOcr = null
 );
 
 public interface IFilaExtracaoPrints

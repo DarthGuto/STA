@@ -1,6 +1,6 @@
 # Backlog — STA
 
-Atualizado em 04/12/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api), o front-end Flutter e as validações feitas no iPhone/Stage.
+Atualizado em 08/12/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api), o front-end Flutter e as validações feitas no iPhone/Stage.
 
 Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · **P1** inconsistência ou dívida técnica
 
@@ -147,6 +147,12 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 
 9. [x] **Estados independentes de pagamento e ingresso**: pagamento percorre Gratuito → Aguardando pagamento → Pago; ingresso percorre Entrada livre → Ingresso necessário → Ingresso adquirido. Marcar explicitamente como Imprescindível preenche Aguardando pagamento quando há valor e Ingresso necessário quando há data marcada/validade. Estados ficam separados da certeza e são persistidos no estado local e na API.
 
+10. [x] **Troca de cards no baralho (`_DeckRoteiros` em `main.dart`) — Prioridade:** corrigido o disparo duplo em `whenCompleteOrCancel` via `_assentamentoId` ao interromper uma animação em andamento (pendente apenas validação no aparelho).
+
+11. [x] **Padronizar banners de rodapé em todas as telas (`main.dart` e demais telas):** padronizado via `snackBarTheme` e `mostrarBannerRodapeApp` (`scaffoldMessengerKey`), com texto branco sobre fundo escuro, cantos arredondados (`16px`), duração de **4s** com timer de segurança para ações (`Desfazer`, `Abrir item`, `Organizar com IA`), margem acima dos botões inferiores e limpeza automática ao sair da sessão.
+
+12. [x] **Sem ação para voltar ao abrir detalhe do item (`item_detalhe_sheet.dart`):** adicionado cabeçalho fixo com botão fechar (`X`) e rolagem com `ClampingScrollPhysics` para permitir fechar arrastando para baixo.
+
 ### 3.2 P1 — Pontos de atenção
 
 1. [x] **Criação de roteiro fora do `StaAppState`**: centralizada em um método do estado, junto com a ordenação.
@@ -211,6 +217,7 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 
 ### 3.7 Documentos de viagem no aparelho
 - [ ] **Guardar documentos localmente:** permitir importar e guardar PDFs e imagens, como entradas, tickets, passagens, reservas, apólices e cópias de documentos; consultar e remover os arquivos no aparelho, associados opcionalmente a um roteiro ou item.
+- [x] **Visualização de PDF dentro e fora do app:** implementado leitor embutido nativo no iOS (`PDFKit` via `sta/document_picker` -> `previewPdf`) com botão de compartilhar/abrir externamente (`UIActivityViewController`) e fallback para o seletor externo.
 - [ ] **Isolamento e privacidade:** manter os arquivos fora do snapshot sincronizado e da API; definir se entram ou não nos backups do sistema operacional e proteger os documentos no armazenamento local.
 - [ ] **Nuvem em uma etapa futura:** projetar a evolução para cópia em nuvem como opção explícita, sem ativá-la na primeira versão.
 - **Pronto quando:** os arquivos podem ser consultados offline no aparelho e não são enviados à STA.Api; eventual cópia em nuvem depende de escolha clara do usuário.
@@ -239,7 +246,11 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 
 ### 3.12 App de transporte preferido
 - [x] **Escolher em Configurações:** salvar localmente preferência entre Uber, 99, Lyft, Cabify e Waze.
-- [x] **Usar a preferência ao abrir um local:** oferecer somente o serviço selecionado; abrir o app escolhido com o destino do item sempre que o serviço aceitar deep link e manter fallback para o mapa preferido.
+- [x] **Usar a preferência ao abrir um local:** oferecer somente o serviço selecionado e manter fallback para o mapa preferido.
+- [ ] **99 — preencher destino automaticamente:** no iPhone, o deeplink não funciona e não recebe os dados de localização. *(Testado em 08/12/2026; revisar esquema/parâmetros suportados pela 99.)*
+- [ ] **Lyft — preencher destino automaticamente:** recebe os dados, mas não aceita posições por latitude/longitude no formato atual; testar envio por endereço textual.
+- [ ] **Cabify — preencher destino automaticamente:** no Brasil exibe "outside operating area" antes de mostrar a busca; validar comportamento em área atendida.
+- [x] **Waze — preencher destino automaticamente:** validado no iPhone em 08/12/2026 (funcionou corretamente).
 - **Pronto quando:** a preferência fica salva e só o serviço escolhido é apresentado como opção de transporte.
 
 ### 3.14 App de mapas preferido
@@ -247,22 +258,89 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] **Usar na ação de localização:** ao tocar no local, apresentar uma opção de mapa (o preferido) e uma opção de transporte (o preferido); gerar a busca/rota com o endereço ou coordenadas do item.
 - **Pronto quando:** a pessoa escolhe separadamente mapa e transporte, e o seletor mostra apenas essas duas ações configuradas.
 
+### 3.15 Auto Arrange após apagar roteiros
+- [x] **Itens preservados precisam continuar disponíveis para organização automática:** `removerRoteiros` agora restaura/atualiza todos os itens dos roteiros removidos na biblioteca global com `roteiroId: ''`, e `_itemCompativelComDestino` inclui equivalências de destino (ex.: `japão <-> tokyo/kyoto/osaka`, `tóquio <-> tokyo`) e busca ampliada.
+- **Relato:** os itens do roteiro continuam preservados no app após a exclusão, mas o botão Auto Arrange informa que não encontra itens para distribuir.
+- **Pronto quando:** apagar roteiros não impede que itens preservados na biblioteca sejam localizados e organizados em outro roteiro compatível.
+
+### 3.24 Exportação do relatório OCR/IA
+- [x] **Alinhar extensão e formato do arquivo exportado:** alterado `DebugIaTelemetryService.exportarArquivo()` para gerar um array JSON válido (`JsonEncoder.withIndent('  ')`), com extensão `.json` (`sta_ocr_ia_<timestamp>.json`) e `mimeType: 'application/json'`. *(Concluído em 09/12/2026.)*
+- **Pronto quando:** o relatório exportado abre/importa com clareza no Mac e sua extensão corresponde ao formato real do conteúdo.
+
 ### 3.13 Importar hospedagem por compartilhamento
 - [ ] **Receber link ou arquivo de serviços de hospedagem:** permitir compartilhar com o Simple Trip links, comprovantes ou arquivos de Booking.com, Decolar, trivago, Hoteis.com e serviços pertinentes; tratar o conteúdo recebido e permitir revisar os dados reconhecidos.
 - [ ] **Salvar como hospedagem no roteiro:** extrair quando disponíveis nome, endereço, datas, valores e demais dados úteis; nesta primeira versão, guardar os horários de check-in e check-out no campo Observações e preservar o link original quando fornecido.
 - **Pronto quando:** a pessoa consegue compartilhar uma reserva, conferir os dados e salvar a hospedagem como item do roteiro, com check-in/check-out visíveis nas observações.
 
+### 3.16 Assistência consular e contatos de emergência no exterior
+- [x] **Base de contatos consulares brasileiros:** ampliada para ~44 representações globais com código ISO e listagem completa pesquisável (`AssistenciaConsularService`).
+- [x] **Detecção automática pelo país do roteiro:** combina o destino do roteiro com geolocalização atual no iOS (`sta/location_country` + `NSLocationWhenInUseUsageDescription`), com botão para abrir a lista completa.
+- [x] **Ação rápida e disponibilidade offline:** discagem direta, WhatsApp e base embutida offline no app.
+- **Pronto quando:** ao abrir um roteiro internacional (ex.: Espanha), o usuário vê imediatamente o telefone e/ou WhatsApp do consulado ou canal de auxílio brasileiro correspondente ao país do roteiro, com acesso offline e discagem/WhatsApp em um toque.
+
+### 3.17 Confiabilidade, erros e nomes técnicos
+- [ ] **Cor própria para erros:** criar token dedicado (vermelho/terracota escuro) separado do coral (`activeAction`), para não misturar ação principal com falha.
+- [ ] **Erro de sincronização acionável (Configurações):** exibir ícone, causa clara (rede vs. sessão expirada) e botão direto `Tentar novamente` (ou `Entrar novamente` em HTTP 401).
+- [ ] **Limpar nomes técnicos de captura:** impedir que identificadores temporários (ex.: `Captura: image picker 3DF3E7A9...`) virem título de item/sugestão; usar fallback amigável (`Sem nome · DD/MM` ou `Analisando...`).
+
+### 3.18 Limpeza visual e fluxo do roteiro (Tela 3)
+- [ ] **Cabeçalho enxuto e sem truncamento:** título completo em linha própria com a estrela ao lado, metadados abaixo e ações secundárias sem espremer o título.
+- [ ] **Remover total duplicado:** tirar `Total R$ 0,00` do cabeçalho e manter apenas o `Total exibido` no rodapé.
+- [ ] **Remover redundância nos cards:** eliminar a duplicação `Grátis` + `Gratuito` no mesmo card, mantendo apenas um chip/indicador variando conforme o estado.
+- [ ] **Filtro único de categoria via chip expansível:** manter só os dias como chips fixos e usar um chip `Categorias` que expande uma linha temporária de categorias e recolhe após escolher (sem menu suspenso).
+- [ ] **Separar roteiro fechado de sugestões soltas:** ao abrir um roteiro, exibir apenas os itens do roteiro/dia (sem a faixa amarela de sugestões no topo). Manter `+ Adicionar ao roteiro` só para captura/criação e oferecer botão discreto `Dos salvos` para abrir a lista completa de itens salvos em modo seleção (incluindo direto no dia ativo, ou no roteiro com atalho `Organizar com IA` quando na aba `Todos`).
+
+### 3.19 Lista de itens salvos e Configurações (Telas 2 e 4)
+- [ ] **Cards guiados pelo tamanho de fonte do sistema:** substituir altura fixa rígida por altura flexível baseada na escala de texto do aparelho (`textScaler`), mantendo miniatura à esquerda, título em até 2 linhas e categoria discreta.
+- [ ] **Pílula `Novo` animada:** ao abrir a lista, exibir o chip `Novo` por ~3–5 segundos e encolher suavemente para uma bolinha discreta até o item ser aberto.
+- [ ] **Atalho `Selecionar` e vocabulário leve:** adicionar botão discreto `Selecionar` no topo (complementando toque longo + highlight + `✨`, sem checkboxes) e unificar verbos com tom leve (**Salvar** para o acervo, **Adicionar ao roteiro** para o roteiro).
+- [x] **Ajustes de seleção, filtro e exportação na Tela 2 (`_ListaItensSalvos`):** botão reversível **Selecionar todos** ↔ **Desselecionar todos** (restaura seleção anterior em caso de toque acidental), botão **Filtro** com menu arredondado (`20px`), botão **Exportar** sem `JSON` e botões da barra no padrão visual do app.
+- [ ] **Reordenar e simplificar Configurações:** colocar o comportamento diário no topo e mover a chave pessoal de IA para uma seção `Avançado` recolhida; trocar os cards grandes da escolha binária (câmera/manual) por controle segmentado; usar rótulos simples (`Análise com IA`, `Qualidade da foto`).
+
+### 3.20 Home e ordenação do baralho
+- [ ] **Título dinâmico na Home:** exibir `Olá, <Primeiro Nome>` logo após o login ou retorno após longo intervalo, transitando para `Seus roteiros` (e `Itens salvos` na visão alternada).
+- [ ] **Botão "virar a carta" com badge e coachmark:** substituir o ícone atual pelo ícone de carta inclinada com setas diagonais, mover o badge numérico para ele (removendo do perfil) e exibir o destaque `Vire a carta` apenas na primeira abertura; manter os 2 botões inferiores no formato atual (`borderRadius: 20`).
+- [ ] **Ordenação alfabética no baralho:** ordenar os roteiros alfabeticamente mantendo o favorito no topo, alterando apenas a lógica de ordenação sem mexer na animação/movimento dos cards em `_DeckRoteiros`.
+
+### 3.22 Telemetria temporária de OCR e IA (remover antes da produção)
+- [ ] **Remover `DebugIaTelemetryService` antes da publicação em produção:** excluir `frontend/lib/services/debug_ia_telemetry_service.dart` e suas chamadas em `captura_ia_service.dart`, `cardapio_ia_service.dart` e `configuracoes_screen.dart` (`Avançado`) antes do build final de loja.
+
+### 3.21 Pipeline híbrido de IA e rotas no mapa
+- [x] **Enriquecimento de endereço pós-IA com Apple MapKit no iOS:** quando a análise da IA (BYOK ou Stage) retornar endereço vazio ou genérico (sem rua/número), consultar localmente o `MKLocalSearch` via canal `sta/geocoder` (`searchPlace`) no iPhone para preencher endereço completo e bairro/região sem custo de API. *(Implementado em 09/12/2026; pendente validação em novo build no aparelho.)*
+- [ ] **Ponto de atenção — Alternativa ao MapKit para Android:** definir e implementar antes da versão Android uma rota equivalente em free tier ou nativa para enriquecimento de endereços/POIs (ex.: Google Places API Text Search Pro até 5.000/mês grátis, Geoapify até 3.000 créditos/dia sem cartão, ou alternativa nativa equivalente).
+- [ ] **OCR local + resize + 1 auto-retry silencioso:** rodar OCR no aparelho (Vision no iOS / ML Kit no Android) na imagem original, reduzir para `~768px` no lado maior (`1024–1280px` para cardápios densos), enviar imagem + texto OCR, validar campos críticos e executar no máximo 1 retry automático (modelo fallback no servidor ou resolução/modelo superior no BYOK) antes de sinalizar ao usuário, com progresso visível (`X de Y`).
+- [ ] **Usar OCR como evidência complementar da análise visual (Stage e BYOK):** a IA deve conferir cada informação reconhecida pelo OCR com a imagem; usar o OCR para complementar nomes, preços, endereços e detalhes legíveis sem inventar dados; ignorar interface do aplicativo, comentários de terceiros e texto sem relação com o local/experiência. O campo Observações pode receber contexto relevante da publicação sobre o próprio local/experiência, mas nunca ruído de interface ou comentários. Pedir revisão quando imagem e OCR divergirem ou não houver confiança suficiente. A API Stage também precisa encaminhar o OCR ao analisador, como já ocorre no fluxo direto BYOK.
+- **Pronto quando:** dados extraídos são sustentados pela imagem e/ou texto legível relevante; divergências geram revisão; conteúdo irrelevante não contamina nome, endereço, descrição ou Observações.
+- [ ] **Otimização geográfica no Auto Arrange:** ordenar as paradas de cada dia por proximidade usando as coordenadas já salvas nos itens.
+- [ ] **Exportar dia para o Google Maps:** gerar link único de rota com todas as paradas do dia em sequência (`waypoints`).
+
+### 3.23 Nova rodada de bugs e ajustes UX/UI (08/12/2026)
+- [x] **1. Banner duplicado na fila de análise e padronização de posição:** removido `_BannerFilaAnalise` do topo em `main.dart`, unificando para **um único banner** sempre na mesma posição padronizada do rodapé (`mostrarBannerRodapeApp`).
+- [x] **2. Nomes de itens extraídos sem espaço entre palavras:** prompts de extração (`captura_ia_service.dart`, `OpenAiCompatibleExtratorDeItem.cs` e `GeminiExtratorDeItem.cs`) atualizados para nunca usar `@handle` bruto como nome e sempre segmentar palavras com espaços.
+- [x] **3. Ícone de alternar entre roteiros e itens salvos (`_AlternarVisaoInicial` em `main.dart`):** substituído o pintor antigo por ícones nativos (`Icons.style_outlined` / `Icons.view_list_rounded`) com `AnimatedSwitcher`.
+- [x] **4. Seleção na Tela 2 (`_ListaItensSalvos` em `main.dart`):** corrigida a lógica ao trocar de categoria para não restaurar seleção antiga em vez de zerar; alterna entre **`Selecionar: todos`** / **`Selecionar: nenhum`** com memória reversível caso toque em `Selecionar: nenhum` por engano.
+- [x] **5. Highlight vazando nos cantos do menu suspenso (`PopupMenuButton` em `main.dart`):** `clipBehavior: Clip.antiAlias` aplicado para respeitar o `borderRadius: 20`.
+- [x] **6. Backup da tela de Configurações (`configuracoes_screen.dart`):** salva cópia reversível em `frontend/lib/screens/configuracoes_screen.dart.bak` antes das alterações de prova de conceito.
+- [x] **7. Prova de conceito — Configurações em chips:** todas as escolhas de configuração (incluindo Qualidade da foto e Envio de dados & rede) convertidas para `_ConfiguracaoChip` com texto introdutório sucinto e apenas o nome da alternativa dentro de cada chip.
+- [x] **7.1 Logotipos nos chips de Transporte e Mapas:** adicionados badges visuais (`_logoAppTransporte` e `_logoAppMapa`) para Uber, 99, Lyft, Cabify, Waze, Apple Maps e Google Maps.
+- [x] **7.2 Remover gap abaixo do rodapé em `RoteiroDetalheScreen`:** incorporado `MediaQuery.paddingOf(context).bottom` dentro dos containers do `bottomNavigationBar`, eliminando a faixa abaixo do rodapé.
+- [x] **8. Coerência de cards vazios e botões inferiores na Home (`HomeRoteirosScreen` em `main.dart`):**
+  - **Cards de estado vazio (`_CardEstadoVazioHome`):** card inteiro clicável sem botão interno, com foco em salvar lugares em *Itens salvos* e criar roteiro em *Seus roteiros*.
+  - **Botões inferiores em *Seus roteiros*:** esquerda **`+ roteiro`**; direita **`Incluir item`**.
+  - **Botões inferiores em *Itens salvos*:** direita com destaque laranja **`Incluir item`**; esquerda **`Adicionar ao roteiro`**, realmente inativo (`_PulseScale` sem hover/tap) quando desabilitado.
+- [x] **9. Ampliar imagem ao tocar na tela de edição (`EditorRegrasItemSheet` / `ItemDetalheSheet`):** `mostrarImagemAmpliada` atualizada com animação de expansão (`ScaleTransition` + `FadeTransition`) e zoom por gesto.
+- [ ] **10. Remover checkmarks dos chips (`ChoiceChip` em `configuracoes_screen.dart` e demais telas):** definir `showCheckmark: false` (e checar outros `ChoiceChip`/`FilterChip`) para destacar escolhas apenas com **highlight** (cor de fundo/borda), sem desenhar `✓` cobrindo o ícone ou logotipo do app.
+- [ ] **11. Reposicionar notificações sobre o rodapé fixo:** exibir banners/toasts na camada do rodapé, cobrindo a barra de ações inferior em vez de flutuarem acima dela e ocuparem essa faixa de conteúdo; manter posição e transição consistentes entre telas.
+
 ---
 
 ## 4. Ordem sugerida
 
-1. **Integridade de dados no front** (3.1: itens 1, 3, 4 e P1 item 1).
-2. **Fluxo de captura e importação por IA** (2.7 e 3.3: câmera contínua, lote da galeria, estado do processamento, revisão e atualização dos itens globais).
-3. **Regras de negócio** (3.1: itens 2 e 5; back-end 2.1).
-4. **Moeda de referência de ponta a ponta** (2.2 → 2.3, que também elimina o câmbio fixo).
-5. **Alinhamento de UI e limpeza** (3.2: itens 2 a 8).
-6. **BYOK e configuração dinâmica** (2.4 → 2.5).
-7. **Extrator local** (2.6), por último, por ser o item de maior incerteza.
+0. **Prioridade imediata — Bug na troca de cards do baralho (`3.1`, item 10):** investigar e corrigir a troca instantânea de card durante o gesto em `_DeckRoteiros` sem alterar a física/movimento aprovado dos cards.
+1. **Fase 1 — Confiabilidade, erros e dados (`3.17`):** cor própria para erro, banner de sincronização acionável (`Tentar novamente` / `Entrar novamente`) e limpeza de nomes técnicos de captura.
+2. **Fase 2 — Limpeza e consistência das telas atuais (`3.18` e `3.19`):** cabeçalho e filtros da Tela 3, remoção de `Total` e `Grátis`/`Gratuito` duplicados, separação Roteiro vs. `Dos salvos`, cards flexíveis + pílula `Novo` animada + `Selecionar` na Tela 2, vocabulário unificado e reordenação/simplificação das Configurações.
+3. **Fase 3 — Home e identidade do baralho (`3.20`):** título dinâmico, botão "virar a carta" com badge e coachmark, e ordenação alfabética com favorito no topo (sem alterar o movimento de `_DeckRoteiros`).
+4. **Fase 4 — Inteligência, rotas e pendências do backlog (`3.21`, `3.16`, `3.12`, `3.4`, `3.7`):** OCR local + resize `768px` + 1 auto-retry, otimização geográfica no Auto Arrange, exportação do dia para Google Maps, assistência consular (`3.16`), deep-links de transporte (`3.12`) e localização de idiomas (`3.4`).
 
 ## 5. Migração para stage remoto
 

@@ -26,11 +26,18 @@ public interface IExtratorComMetricas : IExtratorDeItem
         byte[] imagem,
         string mimeType,
         CancellationToken ct = default);
+
+    Task<ResultadoExtracaoBenchmark> ExtrairComMetricasAsync(
+        byte[] imagem,
+        string mimeType,
+        string? textoOcr,
+        CancellationToken ct = default) =>
+        ExtrairComMetricasAsync(imagem, mimeType, ct);
 }
 
 public sealed class GeminiExtratorDeItem : IExtratorComMetricas
 {
-    public const string VersaoPrompt = "v1";
+    public const string VersaoPrompt = "v2";
     private static readonly TimeSpan TimeoutPorTentativa = TimeSpan.FromSeconds(45);
 
     private readonly HttpClient _httpClient;
@@ -58,35 +65,78 @@ public sealed class GeminiExtratorDeItem : IExtratorComMetricas
         string mimeType,
         CancellationToken ct = default)
     {
-        var bench = await ExtrairComMetricasAsync(imagem, mimeType, ct);
+        var bench = await ExtrairComMetricasAsync(imagem, mimeType, null, ct);
         return bench.Resultado;
+    }
+
+    public async Task<Result<IReadOnlyList<ItemExtraido>>> ExtrairAsync(
+        byte[] imagem,
+        string mimeType,
+        string? textoOcr,
+        CancellationToken ct = default)
+    {
+        var bench = await ExtrairComMetricasAsync(imagem, mimeType, textoOcr, ct);
+        return bench.Resultado;
+    }
+
+    public Task<ResultadoExtracaoBenchmark> ExtrairComMetricasAsync(
+        byte[] imagem,
+        string mimeType,
+        CancellationToken ct = default) =>
+        ExtrairComMetricasAsync(imagem, mimeType, null, ct);
+
+    internal static string MontarPrompt(string? textoOcr, bool incluirEnvelopeItens)
+    {
+        var blocoOcr = string.IsNullOrWhiteSpace(textoOcr)
+            ? string.Empty
+            : $"""
+
+            Texto extraído por OCR local na imagem original (use apenas como apoio, ignorando ruídos de interface e sem inventar dados):
+            \"\"\"
+            {textoOcr.Trim()}
+            \"\"\"
+            """;
+
+        var formatoResposta = incluirEnvelopeItens
+            ? """
+
+            Responda ESTRITAMENTE com um objeto JSON no formato:
+            { "itens": [ { "nome": "...", "categoria": "...", "categoriaAlternativa": null, "requerRevisao": false, "motivoRevisao": null, "endereco": null, "valorEstimado": null, "moeda": null, "notas": null, "descricao": null } ] }
+            Não inclua markdown fora do JSON nem texto extra.
+            """
+            : string.Empty;
+
+        return $$"""
+            Você é um extrator de itens de viagem a partir de prints de tela (Instagram, TikTok, Google Maps, blogs, etc.).
+            Analise a imagem e extraia os lugares, restaurantes, experiências, hospedagens, pontos de interesse ou itens de compra mencionados.
+            A imagem é a fonte principal de verdade. Quando houver texto extraído por OCR abaixo, use-o como apoio para confirmar nomes próprios, @handles, endereços, preços e observações que possam estar pequenos ou pouco nítidos na imagem, corrigindo eventuais erros ou cortes do OCR pela própria imagem.
+            Ignore ruídos de interface de redes sociais e do sistema (barra de status, horário, bateria, botões "Seguir", "Curtido por...", "Faça um comentário...", contadores de curtidas/compartilhamentos).
+
+            Regras importantes:
+            - "nome": nome real, exato e limpo do lugar, estabelecimento, atração ou item. Priorize o nome do estabelecimento/atração (usando @handle ou título visível na imagem/OCR) em vez de frases descritivas da legenda ou nomes genéricos como "sanduíche" ou "rodízio completo". Nunca use @handle, username ou palavras grudadas como nome (ex.: transforme "@opaulistinhasanduiches" em "O Paulistinha Sanduíches" e "BolodaMadre" em "Bolo da Madre"); sempre separe as palavras com espaços e capitalização legível.
+            - Separação de itens: NÃO crie itens separados para sabores ou pratos avulsos do cardápio de um mesmo lugar, nem para cidades/bairros citados no texto, nem para listas de lojas genéricas onde comprar um mesmo produto/souvenir (coloque essas variações ou opções de compra em "notas" ou "descricao" do item principal). Só retorne múltiplos itens quando o print listar claramente lugares, restaurantes ou atrações independentes (ex.: top 5 restaurantes).
+            - "categoria": categoria principal escolhida. Use estritamente um destes valores: "Comida", "Experiencia", "Hospedagem", "PontoDeInteresse", "Compras".
+            - "categoriaAlternativa": se houver dúvida real entre duas categorias (ex.: "Compras" vs "Experiencia"), informe a segunda categoria candidata aqui; caso contrário, null.
+            - "requerRevisao": true somente se houver conflito entre imagem e OCR ou dúvida concreta que a pessoa possa resolver conferindo ou editando o item (por exemplo, nome genérico/ilegível, escolher entre dois locais plausíveis ou dúvida real entre categorias). Falta de preço, endereço ou outro dado opcional não exige revisão; retorne false nesses casos.
+            - "motivoRevisao": quando requerRevisao for true, explique qual dado está ambíguo e qual decisão/edição é necessária. Se não houver ação útil para a pessoa, retorne null e requerRevisao false.
+            - "endereco": endereço completo se estiver visível na imagem/OCR; caso não esteja escrito, mas o estabelecimento, atração ou local seja reconhecido de forma inequívoca pelo nome, cidade, @handle ou contexto visual/OCR, preencha com o endereço real conhecido (ou ao menos bairro e cidade). Se o local for genérico, desconhecido ou ambíguo, retorne null. NÃO invente rua ou número.
+            - "valorEstimado": número decimal se houver preço/valor explícito acompanhado de moeda na imagem ou no OCR, senão null.
+            - "moeda": código ISO de 3 letras (ex.: "BRL", "USD", "JPY", "EUR") se houver moeda explícita junto ao valor (ex.: "R$" -> "BRL", "¥"/"yen"/"ienes" -> "JPY"), senão null.
+            - "notas": dicas práticas e observações úteis presentes na legenda ou comentários visíveis sobre o local/atividade (ex.: "sem reserva", "ir cedo para evitar filas", "fecha aos domingos", "30% de desconto até 9 anos", "pedir com ovo"). Se não houver dica relevante, retorne null.
+            - "descricao": texto livre com contexto, resumo ou observações adicionais extraídas do print que ajudem a entender o item ou eventuais ambiguidades. Se não houver contexto extra relevante, retorne null.{{blocoOcr}}{{formatoResposta}}
+            """;
     }
 
     public async Task<ResultadoExtracaoBenchmark> ExtrairComMetricasAsync(
         byte[] imagem,
         string mimeType,
+        string? textoOcr,
         CancellationToken ct = default)
     {
         var sw = new Stopwatch();
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/{_model}:generateContent";
 
-        var prompt = """
-            Você é um extrator de itens de viagem a partir de prints de tela (Instagram, TikTok, Google Maps, blogs, etc.).
-            Analise a imagem e extraia TODOS os lugares, restaurantes, experiências, hospedagens, pontos de interesse ou itens de compra mencionados.
-            Se houver apenas 1 item, retorne um array com 1 elemento. Se houver uma lista (ex.: top 5 lugares), retorne um elemento para cada item.
-
-            Regras importantes:
-            - "nome": nome exato/limpo do lugar, estabelecimento ou item. NÃO crie um item extra apenas porque uma cidade, bairro ou região foi citada no texto.
-            - "categoria": categoria principal escolhida. Use estritamente um destes valores: "Comida", "Experiencia", "Hospedagem", "PontoDeInteresse", "Compras".
-            - "categoriaAlternativa": se houver dúvida real entre duas categorias (ex.: "Compras" vs "Experiencia"), informe a segunda categoria candidata aqui; caso contrário, null.
-            - "requerRevisao": true somente se houver uma dúvida concreta que a pessoa possa resolver conferindo ou editando o item (por exemplo, escolher entre dois locais plausíveis ou corrigir um nome ilegível). Falta de preço, endereço ou outro dado opcional não exige revisão; retorne false nesses casos.
-            - "motivoRevisao": quando requerRevisao for true, explique qual dado está ambíguo e qual decisão/edição é necessária. Se não houver ação útil para a pessoa, retorne null e requerRevisao false.
-            - "endereco": endereço, bairro ou cidade se estiver visível ou claramente inferível no contexto da imagem (ex.: "Osaka, Japão"). Se não houver base segura, retorne null. NÃO invente rua ou número.
-            - "valorEstimado": número decimal se houver preço/valor explícito acompanhado de moeda, senão null.
-            - "moeda": código ISO de 3 letras (ex.: "BRL", "USD", "JPY", "EUR") se houver moeda explícita junto ao valor, senão null.
-            - "notas": dica prática curta presente no print (ex.: "sem reserva", "ir cedo", "pedir com ovo"). Se não houver dica relevante, retorne null.
-            - "descricao": texto livre com contexto, resumo ou observações adicionais extraídas do print que ajudem a entender o item ou eventuais ambiguidades. Se não houver contexto extra relevante, retorne null.
-            """;
+        var prompt = MontarPrompt(textoOcr, incluirEnvelopeItens: false);
 
         var payload = new
         {

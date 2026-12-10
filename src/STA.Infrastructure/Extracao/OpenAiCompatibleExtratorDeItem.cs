@@ -67,13 +67,30 @@ public sealed class OpenAiCompatibleExtratorDeItem : IExtratorComMetricas
         string mimeType,
         CancellationToken ct = default)
     {
-        var bench = await ExtrairComMetricasAsync(imagem, mimeType, ct);
+        var bench = await ExtrairComMetricasAsync(imagem, mimeType, null, ct);
         return bench.Resultado;
     }
+
+    public async Task<Result<IReadOnlyList<ItemExtraido>>> ExtrairAsync(
+        byte[] imagem,
+        string mimeType,
+        string? textoOcr,
+        CancellationToken ct = default)
+    {
+        var bench = await ExtrairComMetricasAsync(imagem, mimeType, textoOcr, ct);
+        return bench.Resultado;
+    }
+
+    public Task<ResultadoExtracaoBenchmark> ExtrairComMetricasAsync(
+        byte[] imagem,
+        string mimeType,
+        CancellationToken ct = default) =>
+        ExtrairComMetricasAsync(imagem, mimeType, null, ct);
 
     public async Task<ResultadoExtracaoBenchmark> ExtrairComMetricasAsync(
         byte[] imagem,
         string mimeType,
+        string? textoOcr,
         CancellationToken ct = default)
     {
         UltimoModeloUtilizado = string.Empty;
@@ -81,27 +98,7 @@ public sealed class OpenAiCompatibleExtratorDeItem : IExtratorComMetricas
         var errosPorModelo = new List<string>();
         string? ultimoBody = null;
 
-        var prompt = """
-            Você é um extrator de itens de viagem a partir de prints de tela (Instagram, TikTok, Google Maps, blogs, etc.).
-            Analise a imagem e extraia TODOS os lugares, restaurantes, experiências, hospedagens, pontos de interesse ou itens de compra mencionados.
-            Se houver apenas 1 item, retorne um array com 1 elemento. Se houver uma lista (ex.: top 5 lugares), retorne um elemento para cada item.
-
-            Regras importantes:
-            - "nome": nome exato/limpo do lugar, estabelecimento ou item. NÃO crie um item extra apenas porque uma cidade, bairro ou região foi citada no texto.
-            - "categoria": categoria principal escolhida. Use estritamente um destes valores: "Comida", "Experiencia", "Hospedagem", "PontoDeInteresse", "Compras".
-            - "categoriaAlternativa": se houver dúvida real entre duas categorias (ex.: "Compras" vs "Experiencia"), informe a segunda categoria candidata aqui; caso contrário, null.
-            - "requerRevisao": true somente se houver uma dúvida concreta que a pessoa possa resolver conferindo ou editando o item (por exemplo, escolher entre dois locais plausíveis ou corrigir um nome ilegível). Falta de preço, endereço ou outro dado opcional não exige revisão; retorne false nesses casos.
-            - "motivoRevisao": quando requerRevisao for true, explique qual dado está ambíguo e qual decisão/edição é necessária. Se não houver ação útil para a pessoa, retorne null e requerRevisao false.
-            - "endereco": endereço, bairro ou cidade se estiver visível ou claramente inferível no contexto da imagem (ex.: "Osaka, Japão"). Se não houver base segura, retorne null. NÃO invente rua ou número.
-            - "valorEstimado": número decimal se houver preço/valor explícito acompanhado de moeda, senão null.
-            - "moeda": código ISO de 3 letras (ex.: "BRL", "USD", "JPY", "EUR") se houver moeda explícita junto ao valor, senão null.
-            - "notas": dica prática curta presente no print (ex.: "sem reserva", "ir cedo", "pedir com ovo"). Se não houver dica relevante, retorne null.
-            - "descricao": texto livre com contexto, resumo ou observações adicionais extraídas do print que ajudem a entender o item ou eventuais ambiguidades. Se não houver contexto extra relevante, retorne null.
-
-            Responda ESTRITAMENTE com um objeto JSON no formato:
-            { "itens": [ { "nome": "...", "categoria": "...", "categoriaAlternativa": null, "requerRevisao": false, "motivoRevisao": null, "endereco": null, "valorEstimado": null, "moeda": null, "notas": null, "descricao": null } ] }
-            Não inclua markdown fora do JSON nem texto extra.
-            """;
+        var prompt = GeminiExtratorDeItem.MontarPrompt(textoOcr, incluirEnvelopeItens: true);
 
         var dataUrl = $"data:{mimeType};base64,{Convert.ToBase64String(imagem)}";
 

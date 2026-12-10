@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -517,6 +518,22 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
     );
   }
 
+  Future<Uint8List?> _gerarMiniaturaPreview(XFile foto) async {
+    try {
+      final bytes = await foto.readAsBytes();
+      if (bytes.isEmpty) return null;
+      if (bytes.lengthInBytes <= 256 * 1024) return bytes;
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 220);
+      final frame = await codec.getNextFrame();
+      final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      frame.image.dispose();
+      codec.dispose();
+      return data?.buffer.asUint8List() ?? bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _capturarLoteGaleria() async {
     if (_processandoCaptura) return;
     if (_capturasCameraPendentes.isNotEmpty) {
@@ -604,6 +621,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
       for (var indice = 0; indice < fotos.length; indice++) {
         final foto = fotos[indice];
         final tamanho = await foto.length();
+        final preview = await _gerarMiniaturaPreview(foto);
         imagens.add(
           ImagemParaAnaliseCaptura(
             tamanhoBytes: tamanho,
@@ -612,6 +630,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                 ? 'captura-${indice + 1}.jpg'
                 : foto.name.trim(),
             mimeType: foto.mimeType,
+            previewBytes: preview,
           ),
         );
       }
@@ -724,41 +743,19 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
       _processandoCaptura = false;
     });
 
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.clearSnackBars();
-    final snackBarController = messenger.showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Expanded(child: Text('Movido para Stand-by: "${item.nome}"')),
-            const SizedBox(width: 8),
-            TextButton(
-              onPressed: () {
-                messenger.hideCurrentSnackBar(
-                  reason: SnackBarClosedReason.action,
-                );
-                final recuperado = StaAppState.instance.recuperarDoStandBy(
-                  item.id,
-                  enviarParaSugestoes: false,
-                );
-                if (recuperado != null && mounted) {
-                  setState(() => _itemCapturado = recuperado);
-                }
-              },
-              style: TextButton.styleFrom(foregroundColor: AppColors.sunYellow),
-              child: const Text('Desfazer'),
-            ),
-          ],
-        ),
-        behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.fromLTRB(
-          16,
-          0,
-          16,
-          MediaQuery.of(context).size.width < 600 ? 112 : 24,
-        ),
-        duration: const Duration(seconds: 5),
-      ),
+    final snackBarController = mostrarBannerRodapeApp(
+      context,
+      'Movido para Stand-by: "${item.nome}"',
+      labelAcao: 'Desfazer',
+      onAcao: () {
+        final recuperado = StaAppState.instance.recuperarDoStandBy(
+          item.id,
+          enviarParaSugestoes: false,
+        );
+        if (recuperado != null && mounted) {
+          setState(() => _itemCapturado = recuperado);
+        }
+      },
     );
     snackBarController.closed.then((reason) {
       if (reason == SnackBarClosedReason.action ||
@@ -2044,6 +2041,7 @@ class _IncluirItemScreenState extends State<IncluirItemScreen> {
                             ],
                           ),
                           selected: selected,
+                          showCheckmark: false,
                           selectedColor: primary,
                           labelStyle: TextStyle(
                             color: selected ? Colors.white : AppColors.textDark,
@@ -2391,6 +2389,7 @@ class _CardLoteCaptura extends StatelessWidget {
                               : roteiro.titulo,
                         ),
                         selected: selecionado,
+                        showCheckmark: false,
                         onSelected: (_) => onSelecionarRoteiro(roteiro.id),
                         visualDensity: VisualDensity.compact,
                       ),

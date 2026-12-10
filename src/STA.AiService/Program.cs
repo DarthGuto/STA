@@ -111,12 +111,14 @@ app.MapPost(
         }
 
         var logger = loggerFactory.CreateLogger("AnaliseImagem");
+        var textoOcr = LerTextoOcrHeader(request);
 
         try
         {
             var resultado = await extrator.ExtrairComMetricasAsync(
                 imagemStream.ToArray(),
                 mimeType == "image/jpg" ? "image/jpeg" : mimeType!,
+                textoOcr,
                 cancellationToken);
 
             if (!resultado.Resultado.IsSuccess || resultado.Resultado.Value is null)
@@ -182,6 +184,31 @@ static bool PossuiTokenValido(HttpRequest request, string tokenEsperado)
 
     return bytesEsperados.Length == bytesRecebidos.Length
         && CryptographicOperations.FixedTimeEquals(bytesEsperados, bytesRecebidos);
+}
+
+static string? LerTextoOcrHeader(HttpRequest request)
+{
+    var header = request.Headers["X-Texto-Ocr-Base64"].ToString();
+    if (string.IsNullOrWhiteSpace(header))
+    {
+        return null;
+    }
+
+    try
+    {
+        var bytes = Convert.FromBase64String(header.Trim());
+        if (bytes.Length == 0 || bytes.Length > 32 * 1024)
+        {
+            return null;
+        }
+
+        var texto = Encoding.UTF8.GetString(bytes).Trim();
+        return string.IsNullOrWhiteSpace(texto) ? null : texto;
+    }
+    catch (FormatException)
+    {
+        return null;
+    }
 }
 
 static string ClassificarErro(string? erro)

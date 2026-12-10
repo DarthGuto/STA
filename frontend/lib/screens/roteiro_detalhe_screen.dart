@@ -6,10 +6,17 @@ import 'package:frontend/widgets/animated_action_button.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/screens/incluir_item_screen.dart';
 import 'package:frontend/state/app_state.dart';
+import 'package:frontend/services/assistencia_consular_service.dart';
+import 'package:frontend/services/documentos_viagem_service.dart';
 import 'package:frontend/services/fila_analise_capturas_service.dart';
+import 'package:frontend/services/imagem_reconhecimento_service.dart';
 import 'package:frontend/services/item_salvo_sync_service.dart';
+import 'package:frontend/widgets/assistencia_consular_sheet.dart';
+import 'package:frontend/widgets/documentos_viagem_sheet.dart';
 import 'package:frontend/widgets/item_detalhe_sheet.dart';
 import 'package:frontend/widgets/acao_localizacao.dart';
+import 'package:frontend/widgets/capa_roteiro_sheet.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class RoteiroDetalheScreen extends StatefulWidget {
   final RoteiroModel roteiro;
@@ -32,10 +39,9 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
   final TextEditingController _editorRegiaoController = TextEditingController();
   final TextEditingController _editorNotasController = TextEditingController();
   final TextEditingController _editorValorController = TextEditingController();
-  Timer? _avisoRodapeTimer;
-  String? _avisoRodape;
+
   String? _loteImagemUnicaPendente;
-  bool _mostrarSugestoesEmLista = false;
+  bool _categoriasExpandidas = false;
 
   @override
   void initState() {
@@ -50,7 +56,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
     FilaAnaliseCapturasService.instance.removeListener(
       _aoAtualizarFilaImagemUnica,
     );
-    _avisoRodapeTimer?.cancel();
+
     _buscaController.dispose();
     _editorNomeController.dispose();
     _editorDescricaoController.dispose();
@@ -77,39 +83,22 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
         .where((sugestao) => sugestao.id == itemId)
         .firstOrNull;
     if (item == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            lote.mensagemErro ?? 'A análise terminou sem um item para abrir.',
-          ),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.tealWaveDark,
-        ),
+      mostrarBannerRodapeApp(
+        context,
+        lote.mensagemErro ?? 'A análise terminou sem um item para abrir.',
       );
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Análise concluída: ${item.nome}'),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.tealWaveDark,
-        duration: const Duration(seconds: 10),
-        action: SnackBarAction(
-          label: 'Abrir item',
-          textColor: AppColors.activeHighlight,
-          onPressed: () => unawaited(_abrirDetalheItem(item)),
-        ),
-      ),
+    mostrarBannerRodapeApp(
+      context,
+      'Análise concluída: ${item.nome}',
+      labelAcao: 'Abrir item',
+      onAcao: () => unawaited(_abrirDetalheItem(item)),
     );
   }
 
   void _mostrarAvisoRodape(String mensagem) {
-    _avisoRodapeTimer?.cancel();
-    setState(() => _avisoRodape = mensagem);
-    // O rodapé entra enquanto o aviso sai: fade cruzado sem intervalo vazio.
-    _avisoRodapeTimer = Timer(const Duration(milliseconds: 3000), () {
-      if (mounted) setState(() => _avisoRodape = null);
-    });
+    mostrarBannerRodapeApp(context, mensagem);
   }
 
   String _localVisivel(ItemRoteiro item) {
@@ -200,14 +189,9 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
 
     if (escolhida != null) {
       state.definirDataInicioRoteiro(widget.roteiro.id, escolhida);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Data definida a partir de ${_formatarDataCurta(escolhida)} (itens preservados)',
-          ),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.tealWaveDark,
-        ),
+      mostrarBannerRodapeApp(
+        context,
+        'Data definida a partir de ${_formatarDataCurta(escolhida)} (itens preservados)',
       );
     } else if (atual != null) {
       // Pergunta discreta se quer limpar a data ou apenas manter como estava
@@ -307,6 +291,141 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
     controlador.dispose();
   }
 
+  Future<void> _editarDiasRoteiro() async {
+    HapticFeedback.selectionClick();
+    var diasTemp = widget.roteiro.dias;
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Quantidade de dias'),
+          content: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton.outlined(
+                onPressed: diasTemp > 1
+                    ? () => setDialogState(() => diasTemp--)
+                    : null,
+                icon: const Icon(Icons.remove_rounded),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Text(
+                  '$diasTemp ${diasTemp == 1 ? 'dia' : 'dias'}',
+                  style: TextStyle(
+                    color: AppColors.textDark,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              IconButton.outlined(
+                onPressed: diasTemp < 365
+                    ? () => setDialogState(() => diasTemp++)
+                    : null,
+                icon: const Icon(Icons.add_rounded),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Aplicar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmar != true || !mounted || diasTemp == widget.roteiro.dias) {
+      return;
+    }
+
+    final state = StaAppState.instance;
+    final dataInicio = state.dataInicioDoRoteiro(widget.roteiro.id);
+    final afetadosComIngresso = <ItemRoteiro>[];
+    if (diasTemp < widget.roteiro.dias) {
+      for (final item in widget.roteiro.itens) {
+        if (!item.ingressoAdquirido) continue;
+        int diaEfetivo = item.diaPrevisto;
+        if (dataInicio != null && item.temDataFixa && item.dataFixa != null) {
+          final inicio = DateTime(dataInicio.year, dataInicio.month, dataInicio.day);
+          final fixa = DateTime(item.dataFixa!.year, item.dataFixa!.month, item.dataFixa!.day);
+          diaEfetivo = fixa.difference(inicio).inDays + 1;
+        }
+        if (diaEfetivo > diasTemp || diaEfetivo < 1) {
+          afetadosComIngresso.add(item);
+        }
+      }
+    }
+
+    if (afetadosComIngresso.isNotEmpty) {
+      final nomes = afetadosComIngresso.take(3).map((e) => e.nome).join(', ');
+      final extra = afetadosComIngresso.length > 3
+          ? ' e mais ${afetadosComIngresso.length - 3}'
+          : '';
+      final prosseguir = await showDialog<bool>(
+        context: context,
+        builder: (warnCtx) => AlertDialog(
+          title: const Text('Atenção: ingresso adquirido'),
+          content: Text(
+            'Você está removendo dias que contêm ${afetadosComIngresso.length == 1 ? 'um item' : '${afetadosComIngresso.length} itens'} com ingresso já adquirido ($nomes$extra). Deseja continuar mesmo assim?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(warnCtx).pop(false),
+              child: const Text('Voltar'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.activeError,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(warnCtx).pop(true),
+              child: const Text('Remover dias'),
+            ),
+          ],
+        ),
+      );
+      if (prosseguir != true || !mounted) return;
+    }
+
+    state.definirDiasRoteiro(widget.roteiro.id, diasTemp);
+    if (_diaSelecionado > diasTemp) {
+      setState(() => _diaSelecionado = 0);
+    }
+  }
+
+  Future<void> _editarCapaRoteiro() async {
+    final temCapaLocal =
+        ImagemReconhecimentoService.instance.bytesParaItem(
+          'capa_${widget.roteiro.id}',
+        ) !=
+        null;
+    final temCapa =
+        temCapaLocal || widget.roteiro.imagemCapaUrl.trim().isNotEmpty;
+    final termo = widget.roteiro.destino.trim().isNotEmpty
+        ? widget.roteiro.destino.trim()
+        : widget.roteiro.titulo.trim();
+
+    final resultado = await selecionarCapaRoteiro(
+      context,
+      termoInicial: termo,
+      temCapaAtual: temCapa,
+    );
+    if (resultado == null || !mounted) return;
+
+    StaAppState.instance.definirImagemCapaRoteiro(
+      widget.roteiro.id,
+      imageUrl: resultado.imageUrl,
+      bytesLocais: resultado.bytesLocais,
+      remover: resultado.remover,
+    );
+  }
+
   Future<void> _executarAutoArrange() async {
     if (widget.roteiro.destino.trim().isEmpty) {
       await _editarDestinoRoteiro();
@@ -326,6 +445,79 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
     );
   }
 
+  Future<void> _exportarDiaGoogleMaps(int dia) async {
+    HapticFeedback.selectionClick();
+    final paradasDia = widget.roteiro.itens
+        .where((it) => it.diaPrevisto == dia)
+        .toList()
+      ..sort((a, b) {
+        if (a.horarioInicio == 'Dia inteiro') return -1;
+        if (b.horarioInicio == 'Dia inteiro') return 1;
+        return a.horarioInicio.compareTo(b.horarioInicio);
+      });
+
+    String pontoParaMapa(ItemRoteiro item) {
+      if (item.latitude != 0 || item.longitude != 0) {
+        return '${item.latitude},${item.longitude}';
+      }
+      final partes = partesLocalizacaoItem(item);
+      if (partes.isNotEmpty) {
+        return '${item.nome}, ${partes.first}';
+      }
+      final destino = widget.roteiro.destino.trim();
+      return destino.isNotEmpty ? '${item.nome}, $destino' : item.nome;
+    }
+
+    final pontos = paradasDia
+        .map(pontoParaMapa)
+        .where((p) => p.trim().isNotEmpty)
+        .toList(growable: false);
+    if (pontos.isEmpty) {
+      _mostrarAvisoRodape('Adicione paradas ao dia para gerar a rota no mapa.');
+      return;
+    }
+
+    final Uri uri;
+    if (pontos.length == 1) {
+      uri = Uri.https('www.google.com', '/maps/search/', {
+        'api': '1',
+        'query': pontos.first,
+      });
+    } else {
+      final intermediarios = pontos.length > 2
+          ? pontos.sublist(1, pontos.length - 1).take(9).join('|')
+          : '';
+      uri = Uri.https('www.google.com', '/maps/dir/', {
+        'api': '1',
+        'origin': pontos.first,
+        'destination': pontos.last,
+        if (intermediarios.isNotEmpty) 'waypoints': intermediarios,
+        'travelmode': 'transit',
+      });
+    }
+
+    try {
+      final abriu = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!abriu && mounted) {
+        await launchUrl(uri, mode: LaunchMode.platformDefault);
+      }
+    } catch (_) {
+      if (mounted) {
+        _mostrarAvisoRodape('Não foi possível abrir o Google Maps.');
+      }
+    }
+  }
+
+  void _abrirAssistenciaConsularSheet() {
+    unawaited(
+      mostrarAssistenciaConsularSheet(
+        context,
+        destino: widget.roteiro.destino,
+        tituloRoteiro: widget.roteiro.titulo,
+      ),
+    );
+  }
+
   /// Abre exatamente o mesmo fluxo do botão principal (câmera/manual),
   /// já com o roteiro aberto pré-selecionado como contexto inteligente.
   Future<void> _abrirIncluirItemUnificado() async {
@@ -341,25 +533,14 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
     if (!mounted) return;
     setState(() {});
     if (resultado != null && resultado.loteImagemUnicaId != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text(
-            'Imagem enviada. A análise seguirá em segundo plano.',
-          ),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.tealWaveDark,
-        ),
+      mostrarBannerRodapeApp(
+        context,
+        'Imagem enviada. A análise seguirá em segundo plano.',
       );
       _loteImagemUnicaPendente = resultado.loteImagemUnicaId;
       _aoAtualizarFilaImagemUnica();
     } else if (resultado != null && resultado.mensagem.isNotEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(resultado.mensagem),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.tealWaveDark,
-        ),
-      );
+      mostrarBannerRodapeApp(context, resultado.mensagem);
     }
   }
 
@@ -676,47 +857,83 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
     }
   }
 
-  void _incluirSugestaoNoRoteiro(ItemRoteiro sugestao) {
-    HapticFeedback.lightImpact();
-    final copia = ItemRoteiro(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
-      roteiroId: widget.roteiro.id,
-      categoria: sugestao.categoria,
-      nome: sugestao.nome,
-      subtitulo: sugestao.subtitulo,
-      localNome: sugestao.localNome,
-      bairroOuRegiao: sugestao.bairroOuRegiao,
-      endereco: sugestao.endereco,
-      latitude: sugestao.latitude,
-      longitude: sugestao.longitude,
-      diaPrevisto: _diaSelecionado == 0 ? 1 : _diaSelecionado,
-      horarioInicio: sugestao.horarioInicio,
-      duracaoMinutos: sugestao.duracaoMinutos,
-      precoEstimado: sugestao.precoEstimado,
-      moeda: sugestao.moeda,
-      precoEmReais: sugestao.precoEmReais,
-      pagoAntecipadamente: sugestao.pagoAntecipadamente,
-      statusPagamento: sugestao.statusPagamento,
-      codigoReserva: sugestao.codigoReserva,
-      status: sugestao.certeza ? 'Imprescindível' : 'Desejado',
-      prioridade: sugestao.prioridade,
-      avaliacao: sugestao.avaliacao,
-      linkExterno: sugestao.linkExterno,
-      tags: sugestao.tags,
-      comentario: sugestao.comentario,
-      certeza: sugestao.certeza,
-      requerIngresso: sugestao.requerIngresso,
-      ingressoAdquirido: sugestao.ingressoAdquirido,
-      estadoIngressoAntesPagamento: sugestao.estadoIngressoAntesPagamento,
-      tipoAgendamento: sugestao.tipoAgendamento,
-      dataFixa: sugestao.dataFixa,
-      validoDe: sugestao.validoDe,
-      validoAte: sugestao.validoAte,
+  Future<void> _abrirSelecionarDosSalvos() async {
+    HapticFeedback.selectionClick();
+    final state = StaAppState.instance;
+    final idsNoRoteiro = widget.roteiro.itens.map((i) => i.id).toSet();
+    final disponiveis = state.itensSalvos
+        .where((item) => !idsNoRoteiro.contains(item.id))
+        .toList(growable: false);
+
+    final selecionados = await Navigator.of(context).push<List<ItemRoteiro>>(
+      MaterialPageRoute<List<ItemRoteiro>>(
+        builder: (_) => _SelecionarDosSalvosScreen(
+          itens: disponiveis,
+          tituloRoteiro: widget.roteiro.titulo,
+        ),
+      ),
     );
-    StaAppState.instance.incluirItemNoRoteiro(
-      widget.roteiro.id,
-      copia,
-      idSugestaoOriginal: sugestao.id,
+    if (selecionados == null || selecionados.isEmpty || !mounted) return;
+
+    final diaDestino = _diaSelecionado == 0 ? 1 : _diaSelecionado;
+    for (final sugestao in selecionados) {
+      final copia = ItemRoteiro(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        roteiroId: widget.roteiro.id,
+        categoria: sugestao.categoria,
+        nome: sugestao.nome,
+        subtitulo: sugestao.subtitulo,
+        localNome: sugestao.localNome,
+        bairroOuRegiao: sugestao.bairroOuRegiao,
+        endereco: sugestao.endereco,
+        latitude: sugestao.latitude,
+        longitude: sugestao.longitude,
+        diaPrevisto: diaDestino,
+        horarioInicio: sugestao.horarioInicio,
+        duracaoMinutos: sugestao.duracaoMinutos,
+        precoEstimado: sugestao.precoEstimado,
+        moeda: sugestao.moeda,
+        precoEmReais: sugestao.precoEmReais,
+        pagoAntecipadamente: sugestao.pagoAntecipadamente,
+        statusPagamento: sugestao.statusPagamento,
+        codigoReserva: sugestao.codigoReserva,
+        status: sugestao.certeza ? 'Imprescindível' : 'Desejado',
+        prioridade: sugestao.prioridade,
+        avaliacao: sugestao.avaliacao,
+        linkExterno: sugestao.linkExterno,
+        tags: sugestao.tags,
+        comentario: sugestao.comentario,
+        certeza: sugestao.certeza,
+        requerIngresso: sugestao.requerIngresso,
+        ingressoAdquirido: sugestao.ingressoAdquirido,
+        estadoIngressoAntesPagamento: sugestao.estadoIngressoAntesPagamento,
+        tipoAgendamento: sugestao.tipoAgendamento,
+        dataFixa: sugestao.dataFixa,
+        validoDe: sugestao.validoDe,
+        validoAte: sugestao.validoAte,
+      );
+      state.incluirItemNoRoteiro(
+        widget.roteiro.id,
+        copia,
+        idSugestaoOriginal: sugestao.id,
+      );
+      unawaited(
+        ImagemReconhecimentoService.instance.migrarId(sugestao.id, copia.id),
+      );
+    }
+
+    if (!mounted) return;
+    final qtd = selecionados.length;
+    final textoDia = _diaSelecionado == 0
+        ? '$qtd ${qtd == 1 ? 'item adicionado' : 'itens adicionados'} ao roteiro.'
+        : '$qtd ${qtd == 1 ? 'item adicionado' : 'itens adicionados'} a ${state.formatarEtiquetaDia(widget.roteiro.id, _diaSelecionado)}.';
+    mostrarBannerRodapeApp(
+      context,
+      textoDia,
+      labelAcao: _diaSelecionado == 0 ? 'Organizar com IA' : null,
+      onAcao: _diaSelecionado == 0
+          ? () => unawaited(_executarAutoArrange())
+          : null,
     );
   }
 
@@ -728,12 +945,6 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
         final state = StaAppState.instance;
         final moeda = state.moedaPreferida;
         final dataInicio = state.dataInicioDoRoteiro(widget.roteiro.id);
-        final sugestoes = state.sugestoesGlobais;
-        final sugestoesVisiveis = _categoriaFiltro == null
-            ? sugestoes
-            : sugestoes
-                  .where((item) => item.categoria == _categoriaFiltro)
-                  .toList(growable: false);
         final itens = _itensFiltrados;
 
         return Scaffold(
@@ -742,47 +953,48 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
             bottom: false,
             child: Column(
               children: [
-                // Cabeçalho superior com botão de data não destrutiva
+                // Cabeçalho enxuto: linha própria para o título completo + estrela
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      AnimatedActionButton(
-                        hoverZoom: 0.10,
-                        pulse: 0.12,
-                        onTap: () => Navigator.of(context).pop(),
-                        child: Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            color: AppColors.cardSurface,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: AppColors.borderSubtle),
+                      Row(
+                        children: [
+                          AnimatedActionButton(
+                            hoverZoom: 0.10,
+                            pulse: 0.12,
+                            onTap: () => Navigator.of(context).pop(),
+                            child: Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: AppColors.cardSurface,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: AppColors.borderSubtle),
+                              ),
+                              child: Icon(
+                                Icons.arrow_back_rounded,
+                                color: AppColors.activePrimary,
+                                size: 22,
+                              ),
+                            ),
                           ),
-                          child: Icon(
-                            Icons.arrow_back_rounded,
-                            color: AppColors.activePrimary,
-                            size: 22,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Row(
                               children: [
                                 Flexible(
                                   child: Text(
                                     widget.roteiro.titulo,
-                                    maxLines: 1,
+                                    maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: AppColors.textDark,
                                       fontSize: 22,
                                       fontWeight: FontWeight.w700,
                                       letterSpacing: -0.3,
+                                      height: 1.15,
                                     ),
                                   ),
                                 ),
@@ -796,133 +1008,283 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                 ],
                               ],
                             ),
-                            Text(
-                              '${widget.roteiro.dias} dias · ${itens.length} ${itens.length == 1 ? 'item' : 'itens'} · Total ${moeda.formatarValor(_resumoTotalNaMoedaPreferida.total)}${_resumoTotalNaMoedaPreferida.semCotacao > 0 ? ' · ${_resumoTotalNaMoedaPreferida.semCotacao} sem cotação' : ''}',
-                              style: TextStyle(
-                                color: AppColors.textDark.withValues(
-                                  alpha: 0.65,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    InkWell(
+                                      onTap: _editarDiasRoteiro,
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 1,
+                                          horizontal: 2,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              '${widget.roteiro.dias} ${widget.roteiro.dias == 1 ? 'dia' : 'dias'}',
+                                              style: TextStyle(
+                                                color: AppColors.activePrimary,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 3),
+                                            Icon(
+                                              Icons.edit_outlined,
+                                              size: 12,
+                                              color: AppColors.activePrimary,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      ' · ${itens.length} ${itens.length == 1 ? 'item' : 'itens'}',
+                                      style: TextStyle(
+                                        color: AppColors.textDark.withValues(
+                                          alpha: 0.68,
+                                        ),
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
+                                const SizedBox(height: 2),
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: InkWell(
+                                        onTap: _editarDestinoRoteiro,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.place_outlined,
+                                              size: 14,
+                                              color: AppColors.activePrimary,
+                                            ),
+                                            const SizedBox(width: 3),
+                                            Flexible(
+                                              child: Text(
+                                                widget.roteiro.destino.isEmpty
+                                                    ? 'Definir destino'
+                                                    : widget.roteiro.destino,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: AppColors.activePrimary,
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                      ),
+                                      child: Text(
+                                        '·',
+                                        style: TextStyle(
+                                          color: AppColors.textDark.withValues(
+                                            alpha: 0.45,
+                                          ),
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    InkWell(
+                                      onTap: _editarCapaRoteiro,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.image_outlined,
+                                            size: 14,
+                                            color: AppColors.activePrimary,
+                                          ),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            'Capa',
+                                            style: TextStyle(
+                                              color: AppColors.activePrimary,
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          AnimatedActionButton(
+                            hoverZoom: 0.06,
+                            pulse: 0.08,
+                            onTap: _abrirAssistenciaConsularSheet,
+                            child: Tooltip(
+                              message: 'Assistência consular e emergência',
+                              child: Container(
+                                width: 40,
+                                height: 40,
+                                margin: const EdgeInsets.only(right: 6),
+                                decoration: BoxDecoration(
+                                  color: AppColors.cardSurface,
+                                  borderRadius: BorderRadius.circular(13),
+                                  border: Border.all(
+                                    color: AppColors.borderSubtle,
+                                  ),
+                                ),
+                                child: Icon(
+                                  Icons.health_and_safety_outlined,
+                                  color: AppColors.activeError,
+                                  size: 19,
+                                ),
                               ),
                             ),
-                            InkWell(
-                              onTap: _editarDestinoRoteiro,
+                          ),
+                          AnimatedBuilder(
+                            animation: DocumentosViagemService.instance,
+                            builder: (context, _) {
+                              final qtdDocs = DocumentosViagemService.instance
+                                  .listarPorContexto(roteiroId: widget.roteiro.id)
+                                  .length;
+                              return AnimatedActionButton(
+                                hoverZoom: 0.06,
+                                pulse: 0.08,
+                                onTap: () => mostrarDocumentosViagemSheet(
+                                  context,
+                                  tituloContexto: widget.roteiro.titulo,
+                                  roteiroId: widget.roteiro.id,
+                                ),
+                                child: Container(
+                                  width: 40,
+                                  height: 40,
+                                  margin: const EdgeInsets.only(right: 6),
+                                  decoration: BoxDecoration(
+                                    color: qtdDocs > 0
+                                        ? AppColors.activePrimary.withValues(
+                                            alpha: 0.14,
+                                          )
+                                        : AppColors.cardSurface,
+                                    borderRadius: BorderRadius.circular(13),
+                                    border: Border.all(
+                                      color: qtdDocs > 0
+                                          ? AppColors.activePrimary
+                                          : AppColors.borderSubtle,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.folder_copy_outlined,
+                                    color: AppColors.activePrimary,
+                                    size: 19,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                          AnimatedActionButton(
+                            hoverZoom: 0.06,
+                            pulse: 0.08,
+                            onTap: _executarAutoArrange,
+                            child: Container(
+                              width: 40,
+                              height: 40,
+                              margin: const EdgeInsets.only(right: 6),
+                              decoration: BoxDecoration(
+                                color: AppColors.activeHighlight.withValues(
+                                  alpha: 0.35,
+                                ),
+                                borderRadius: BorderRadius.circular(13),
+                                border: Border.all(
+                                  color: AppColors.activeHighlight,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.auto_awesome_rounded,
+                                color: AppColors.textDark,
+                                size: 19,
+                              ),
+                            ),
+                          ),
+                          AnimatedActionButton(
+                            hoverZoom: 0.06,
+                            pulse: 0.08,
+                            onTap: _configurarDataInicio,
+                            child: Container(
+                              height: 40,
+                              padding: const EdgeInsets.symmetric(horizontal: 11),
+                              decoration: BoxDecoration(
+                                color: dataInicio != null
+                                    ? AppColors.activePrimary
+                                    : AppColors.cardSurface,
+                                borderRadius: BorderRadius.circular(13),
+                                border: Border.all(
+                                  color: dataInicio != null
+                                      ? AppColors.activePrimary
+                                      : AppColors.borderSubtle,
+                                ),
+                              ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(
-                                    Icons.place_outlined,
+                                    Icons.calendar_today_rounded,
                                     size: 14,
-                                    color: AppColors.activePrimary,
+                                    color: dataInicio != null
+                                        ? AppColors.onActivePrimary
+                                        : AppColors.activePrimary,
                                   ),
-                                  const SizedBox(width: 3),
-                                  Flexible(
-                                    child: Text(
-                                      widget.roteiro.destino.isEmpty
-                                          ? 'Definir destino'
-                                          : widget.roteiro.destino,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: AppColors.activePrimary,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    dataInicio != null
+                                        ? _formatarDataCurta(dataInicio)
+                                        : 'Data',
+                                    style: TextStyle(
+                                      color: dataInicio != null
+                                          ? AppColors.onActivePrimary
+                                          : AppColors.activePrimary,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-
-                      AnimatedActionButton(
-                        hoverZoom: 0.06,
-                        pulse: 0.08,
-                        onTap: _executarAutoArrange,
-                        child: Container(
-                          width: 42,
-                          height: 42,
-                          margin: const EdgeInsets.only(right: 6),
-                          decoration: BoxDecoration(
-                            color: AppColors.activeHighlight.withValues(
-                              alpha: 0.35,
-                            ),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: AppColors.activeHighlight,
-                            ),
                           ),
-                          child: Icon(
-                            Icons.auto_awesome_rounded,
-                            color: AppColors.textDark,
-                            size: 20,
-                          ),
-                        ),
-                      ),
-
-                      // Botão para definir / alterar / limpar data de início
-                      AnimatedActionButton(
-                        hoverZoom: 0.06,
-                        pulse: 0.08,
-                        onTap: _configurarDataInicio,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 9,
-                          ),
-                          decoration: BoxDecoration(
-                            color: dataInicio != null
-                                ? AppColors.activePrimary
-                                : AppColors.cardSurface,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: dataInicio != null
-                                  ? AppColors.activePrimary
-                                  : AppColors.borderSubtle,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.calendar_today_rounded,
-                                size: 15,
-                                color: dataInicio != null
-                                    ? AppColors.onActivePrimary
-                                    : AppColors.activePrimary,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                dataInicio != null
-                                    ? _formatarDataCurta(dataInicio)
-                                    : 'Data',
-                                style: TextStyle(
-                                  color: dataInicio != null
-                                      ? AppColors.onActivePrimary
-                                      : AppColors.activePrimary,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        ],
                       ),
                     ],
                   ),
                 ),
 
-                // Busca de itens
+                // Busca de itens + chip expansível de Categorias
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                  padding: const EdgeInsets.fromLTRB(20, 2, 20, 10),
                   child: Row(
                     children: [
                       Expanded(
                         child: Container(
-                          height: 46,
+                          height: 44,
                           decoration: BoxDecoration(
                             color: AppColors.cardSurface,
                             borderRadius: BorderRadius.circular(16),
@@ -962,9 +1324,75 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                                   : null,
                               border: InputBorder.none,
                               contentPadding: const EdgeInsets.symmetric(
-                                vertical: 12,
+                                vertical: 11,
                               ),
                             ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      AnimatedActionButton(
+                        hoverZoom: 0.05,
+                        pulse: 0.07,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(
+                            () => _categoriasExpandidas = !_categoriasExpandidas,
+                          );
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          height: 44,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: _categoriaFiltro != null ||
+                                    _categoriasExpandidas
+                                ? AppColors.activePrimary
+                                : AppColors.cardSurface,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: _categoriaFiltro != null ||
+                                      _categoriasExpandidas
+                                  ? AppColors.activePrimary
+                                  : AppColors.borderSubtle,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _categoriaFiltro?.icon ??
+                                    Icons.category_outlined,
+                                size: 16,
+                                color: _categoriaFiltro != null ||
+                                        _categoriasExpandidas
+                                    ? AppColors.onActivePrimary
+                                    : AppColors.activePrimary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                _categoriaFiltro?.label ?? 'Categorias',
+                                style: TextStyle(
+                                  color: _categoriaFiltro != null ||
+                                          _categoriasExpandidas
+                                      ? AppColors.onActivePrimary
+                                      : AppColors.textDark,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Icon(
+                                _categoriasExpandidas
+                                    ? Icons.keyboard_arrow_up_rounded
+                                    : Icons.keyboard_arrow_down_rounded,
+                                size: 18,
+                                color: _categoriaFiltro != null ||
+                                        _categoriasExpandidas
+                                    ? AppColors.onActivePrimary
+                                    : AppColors.activePrimary,
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -972,7 +1400,7 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                   ),
                 ),
 
-                // Seletor de dias (Dia 1..N ou datas reais quando dataInicio existe)
+                // Seletor de dias (única fileira fixa de chips)
                 SizedBox(
                   height: 38,
                   child: ListView.separated(
@@ -1024,234 +1452,84 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
                   ),
                 ),
 
-                const SizedBox(height: 8),
+                // Linha temporária de categorias (recolhe após escolher)
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  child: _categoriasExpandidas
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: SizedBox(
+                            height: 36,
+                            child: ListView(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                              ),
+                              scrollDirection: Axis.horizontal,
+                              children: [
+                                _CategoryPill(
+                                  label: 'Todas',
+                                  icon: Icons.apps_rounded,
+                                  selected: _categoriaFiltro == null,
+                                  onTap: () => setState(() {
+                                    _categoriaFiltro = null;
+                                    _categoriasExpandidas = false;
+                                  }),
+                                ),
+                                ...CategoriaItem.values.map(
+                                  (cat) => Padding(
+                                    padding: const EdgeInsets.only(left: 8),
+                                    child: _CategoryPill(
+                                      label: cat.label,
+                                      icon: cat.icon,
+                                      selected: _categoriaFiltro == cat,
+                                      onTap: () => setState(() {
+                                        _categoriaFiltro =
+                                            _categoriaFiltro == cat
+                                            ? null
+                                            : cat;
+                                        _categoriasExpandidas = false;
+                                      }),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
 
-                // Filtro por categoria
-                SizedBox(
-                  height: 36,
-                  child: ListView(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      _CategoryPill(
-                        label: 'Todas',
-                        icon: Icons.apps_rounded,
-                        selected: _categoriaFiltro == null,
-                        onTap: () => setState(() => _categoriaFiltro = null),
-                      ),
-                      ...CategoriaItem.values.map(
-                        (cat) => Padding(
-                          padding: const EdgeInsets.only(left: 8),
-                          child: _CategoryPill(
-                            label: cat.label,
-                            icon: cat.icon,
-                            selected: _categoriaFiltro == cat,
-                            onTap: () => setState(() {
-                              _categoriaFiltro = _categoriaFiltro == cat
-                                  ? null
-                                  : cat;
-                            }),
+                if (_diaSelecionado > 0 && itens.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: ActionChip(
+                        avatar: Icon(
+                          Icons.directions_outlined,
+                          size: 16,
+                          color: AppColors.activePrimary,
+                        ),
+                        label: Text(
+                          'Rota do dia no Google Maps',
+                          style: TextStyle(
+                            color: AppColors.activePrimary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
+                        backgroundColor: AppColors.cardSurface,
+                        side: BorderSide(color: AppColors.borderSubtle),
+                        onPressed: () =>
+                            _exportarDiaGoogleMaps(_diaSelecionado),
                       ),
-                    ],
+                    ),
                   ),
-                ),
 
                 const SizedBox(height: 10),
 
-                // Sugestões globais disponíveis para puxar com 1 toque
-                if (sugestoes.isNotEmpty)
-                  Container(
-                    margin: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppColors.activeHighlightSurface,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: AppColors.activeHighlight.withValues(
-                          alpha: 0.65,
-                        ),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.auto_awesome_rounded,
-                              size: 16,
-                              color: AppColors.textDark,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                'Sugestões salvas (${sugestoesVisiveis.length})',
-                                style: TextStyle(
-                                  color: AppColors.textDark,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: _mostrarSugestoesEmLista
-                                  ? 'Voltar ao carrossel'
-                                  : 'Mostrar lista completa de sugestões',
-                              visualDensity: VisualDensity.compact,
-                              constraints: const BoxConstraints.tightFor(
-                                width: 34,
-                                height: 30,
-                              ),
-                              padding: EdgeInsets.zero,
-                              onPressed: () => setState(
-                                () => _mostrarSugestoesEmLista =
-                                    !_mostrarSugestoesEmLista,
-                              ),
-                              icon: Icon(
-                                _mostrarSugestoesEmLista
-                                    ? Icons.view_carousel_rounded
-                                    : Icons.keyboard_arrow_down_rounded,
-                                color: AppColors.activePrimary,
-                                size: 23,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        if (!_mostrarSugestoesEmLista)
-                          SizedBox(
-                            height: 34,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: sugestoesVisiveis.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(width: 8),
-                              itemBuilder: (context, idx) {
-                                final sug = sugestoesVisiveis[idx];
-                                return GestureDetector(
-                                  onTap: () => _incluirSugestaoNoRoteiro(sug),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 11,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.cardSurface,
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.add_circle_outline_rounded,
-                                          size: 15,
-                                          color: AppColors.activePrimary,
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Text(
-                                          sug.nome,
-                                          style: TextStyle(
-                                            color: AppColors.textDark,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Editar item salvo',
-                                          visualDensity: VisualDensity.compact,
-                                          constraints:
-                                              const BoxConstraints.tightFor(
-                                                width: 30,
-                                                height: 30,
-                                              ),
-                                          padding: EdgeInsets.zero,
-                                          icon: Icon(
-                                            Icons.edit_outlined,
-                                            size: 14,
-                                            color: AppColors.activePrimary,
-                                          ),
-                                          onPressed: () async {
-                                            final atualizado =
-                                                await _mostrarEditor(sug);
-                                            if (atualizado != null) {
-                                              state.atualizarItemSalvo(
-                                                atualizado,
-                                              );
-                                            }
-                                          },
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          )
-                        else
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxHeight: 190),
-                            child: ListView.separated(
-                              shrinkWrap: true,
-                              itemCount: sugestoesVisiveis.length,
-                              separatorBuilder: (_, __) => Divider(
-                                height: 1,
-                                color: AppColors.borderSubtle,
-                              ),
-                              itemBuilder: (context, idx) {
-                                final sug = sugestoesVisiveis[idx];
-                                return ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  leading: Icon(
-                                    sug.categoria.icon,
-                                    color: AppColors.activePrimary,
-                                  ),
-                                  title: Text(
-                                    sug.nome,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: AppColors.textDark,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    '${sug.categoria.label} · ${sug.bairroOuRegiao}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: AppColors.textDark.withValues(
-                                        alpha: 0.76,
-                                      ),
-                                    ),
-                                  ),
-                                  onTap: () => _incluirSugestaoNoRoteiro(sug),
-                                  trailing: IconButton(
-                                    tooltip: 'Editar item salvo',
-                                    icon: Icon(
-                                      Icons.edit_outlined,
-                                      color: AppColors.activePrimary,
-                                    ),
-                                    onPressed: () async {
-                                      final atualizado = await _mostrarEditor(
-                                        sug,
-                                      );
-                                      if (atualizado != null) {
-                                        state.atualizarItemSalvo(atualizado);
-                                      }
-                                    },
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-
-                // Lista de itens do roteiro
+                // Lista de itens do roteiro (sem sugestões soltas no topo)
                 Expanded(
                   child: itens.isEmpty
                       ? Center(
@@ -1316,108 +1594,114 @@ class _RoteiroDetalheScreenState extends State<RoteiroDetalheScreen> {
               ],
             ),
           ),
-          bottomNavigationBar: SafeArea(
-            top: false,
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 800),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeOutCubic,
-              child: _avisoRodape != null
-                  ? Container(
-                      key: const ValueKey('aviso-rodape'),
-                      height: 76,
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      alignment: Alignment.centerLeft,
-                      decoration: BoxDecoration(
-                        color: AppColors.tealWaveDark,
-                        border: Border(
-                          top: BorderSide(color: AppColors.borderSubtle),
-                        ),
-                      ),
-                      child: Text(
-                        _avisoRodape!,
-                        style: TextStyle(
-                          color: AppColors.cardSurface,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    )
-                  : Container(
-                      key: const ValueKey('rodape-roteiro'),
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
-                      decoration: BoxDecoration(
-                        color: AppColors.cardSurface,
-                        border: Border(
-                          top: BorderSide(color: AppColors.borderSubtle),
-                        ),
-                      ),
-                      child: Row(
+          bottomNavigationBar: Builder(
+            builder: (context) {
+              final bottomInset = MediaQuery.paddingOf(context).bottom;
+              return Container(
+                key: const ValueKey('rodape-roteiro'),
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 8 + bottomInset),
+                decoration: BoxDecoration(
+                  color: AppColors.cardSurface,
+                  border: Border(
+                    top: BorderSide(color: AppColors.borderSubtle),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  'Total exibido${_resumoTotalNaMoedaPreferida.semCotacao > 0 ? ' · ${_resumoTotalNaMoedaPreferida.semCotacao} sem cotação' : ''}',
-                                  style: TextStyle(
-                                    color: AppColors.textDark.withValues(
-                                      alpha: 0.6,
-                                    ),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                                Text(
-                                  moeda.formatarValor(
-                                    _resumoTotalNaMoedaPreferida.total,
-                                  ),
-                                  style: TextStyle(
-                                    color: AppColors.textDark,
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
+                          Text(
+                            'Total exibido${_resumoTotalNaMoedaPreferida.semCotacao > 0 ? ' · ${_resumoTotalNaMoedaPreferida.semCotacao} sem cotação' : ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: AppColors.textDark.withValues(alpha: 0.6),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
-                          AnimatedActionButton(
-                            onTap: _abrirIncluirItemUnificado,
-                            child: Container(
-                              height: 50,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.activeAction,
-                                borderRadius: BorderRadius.circular(18),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.add_rounded,
-                                    color: AppColors.textDark,
-                                    size: 22,
-                                  ),
-                                  SizedBox(width: 6),
-                                  Text(
-                                    'Incluir item',
-                                    style: TextStyle(
-                                      color: AppColors.textDark,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                          Text(
+                            moeda.formatarValor(
+                              _resumoTotalNaMoedaPreferida.total,
+                            ),
+                            style: TextStyle(
+                              color: AppColors.textDark,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ],
                       ),
                     ),
-            ),
+                    AnimatedActionButton(
+                      onTap: _abrirSelecionarDosSalvos,
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        decoration: BoxDecoration(
+                          color: AppColors.backgroundCreme,
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(color: AppColors.borderSubtle),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.bookmarks_outlined,
+                              color: AppColors.activePrimary,
+                              size: 17,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              'Dos salvos',
+                              style: TextStyle(
+                                color: AppColors.textDark,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    AnimatedActionButton(
+                      onTap: _abrirIncluirItemUnificado,
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 13),
+                        decoration: BoxDecoration(
+                          color: AppColors.activeAction,
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.add_rounded,
+                              color: AppColors.textDark,
+                              size: 19,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Adicionar',
+                              style: TextStyle(
+                                color: AppColors.textDark,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
         );
       },
@@ -1470,7 +1754,13 @@ class _ItemRoteiroCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedActionButton(
+    return AnimatedBuilder(
+      animation: ImagemReconhecimentoService.instance,
+      builder: (context, _) {
+        final imagemBytes = ImagemReconhecimentoService.instance.bytesParaItem(
+          item.id,
+        );
+        return AnimatedActionButton(
       hoverZoom: 0.02,
       pulse: 0.03,
       onTap: onTap,
@@ -1532,46 +1822,71 @@ class _ItemRoteiroCard extends StatelessWidget {
                       ? AppColors.activePrimary
                       : AppColors.textDark,
                 ),
-                _EtiquetaStatusRoteiro(
-                  texto: switch (item.statusPagamento) {
-                    StatusPagamentoItem.gratuito => 'Grátis',
-                    StatusPagamentoItem.aguardandoPagamento =>
-                      'Aguardando pagamento',
-                    StatusPagamentoItem.pago => 'Pago',
-                  },
-                  cor:
-                      item.statusPagamento ==
-                          StatusPagamentoItem.aguardandoPagamento
-                      ? AppColors.textDark
-                      : const Color(0xFF2E7D32),
-                  fillColor:
-                      item.statusPagamento ==
-                          StatusPagamentoItem.aguardandoPagamento
-                      ? AppColors.activeHighlight.withValues(alpha: .35)
-                      : null,
-                ),
+                if (item.statusPagamento != StatusPagamentoItem.gratuito)
+                  _EtiquetaStatusRoteiro(
+                    texto: switch (item.statusPagamento) {
+                      StatusPagamentoItem.aguardandoPagamento =>
+                        'Aguardando pagamento',
+                      StatusPagamentoItem.pago => 'Pago',
+                      StatusPagamentoItem.gratuito => '',
+                    },
+                    cor:
+                        item.statusPagamento ==
+                            StatusPagamentoItem.aguardandoPagamento
+                        ? AppColors.textDark
+                        : const Color(0xFF2E7D32),
+                    fillColor:
+                        item.statusPagamento ==
+                            StatusPagamentoItem.aguardandoPagamento
+                        ? AppColors.activeHighlight.withValues(alpha: .35)
+                        : null,
+                  ),
               ],
             ),
             const SizedBox(height: 10),
-            Text(
-              item.nome,
-              style: TextStyle(
-                color: AppColors.textDark,
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.2,
-              ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              item.subtitulo,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: AppColors.textDark.withValues(alpha: 0.72),
-                fontSize: 13.5,
-                height: 1.35,
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (imagemBytes != null) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.memory(
+                      imagemBytes,
+                      width: 48,
+                      height: 48,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.nome,
+                        style: TextStyle(
+                          color: AppColors.textDark,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        item.subtitulo,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppColors.textDark.withValues(alpha: 0.72),
+                          fontSize: 13.5,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             Row(
@@ -1618,6 +1933,8 @@ class _ItemRoteiroCard extends StatelessWidget {
           ],
         ),
       ),
+        );
+      },
     );
   }
 }
@@ -1673,6 +1990,286 @@ class _CategoryPill extends StatelessWidget {
                     : AppColors.textDark,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SelecionarDosSalvosScreen extends StatefulWidget {
+  final List<ItemRoteiro> itens;
+  final String tituloRoteiro;
+
+  const _SelecionarDosSalvosScreen({
+    required this.itens,
+    required this.tituloRoteiro,
+  });
+
+  @override
+  State<_SelecionarDosSalvosScreen> createState() =>
+      _SelecionarDosSalvosScreenState();
+}
+
+class _SelecionarDosSalvosScreenState
+    extends State<_SelecionarDosSalvosScreen> {
+  final Set<String> _selecionados = {};
+  CategoriaItem? _categoria;
+  String _busca = '';
+
+  List<ItemRoteiro> get _itensFiltrados {
+    final termo = _busca.trim().toLowerCase();
+    return widget.itens
+        .where((item) {
+          if (_categoria != null && item.categoria != _categoria) return false;
+          if (termo.isEmpty) return true;
+          return item.nome.toLowerCase().contains(termo) ||
+              item.subtitulo.toLowerCase().contains(termo) ||
+              item.localNome.toLowerCase().contains(termo) ||
+              item.bairroOuRegiao.toLowerCase().contains(termo);
+        })
+        .toList(growable: false);
+  }
+
+  void _alternar(String id) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (!_selecionados.add(id)) _selecionados.remove(id);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtrados = _itensFiltrados;
+    final escala = MediaQuery.textScalerOf(context).scale(1.0);
+    return Scaffold(
+      backgroundColor: AppColors.backgroundCreme,
+      appBar: AppBar(
+        backgroundColor: AppColors.backgroundCreme,
+        title: Text(
+          _selecionados.isEmpty
+              ? 'Dos salvos'
+              : '${_selecionados.length} ${_selecionados.length == 1 ? 'selecionado' : 'selecionados'}',
+          style: TextStyle(
+            color: AppColors.textDark,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+              child: TextField(
+                onChanged: (v) => setState(() => _busca = v),
+                decoration: InputDecoration(
+                  hintText: 'Buscar item salvo...',
+                  prefixIcon: Icon(
+                    Icons.search_rounded,
+                    color: AppColors.activePrimary,
+                  ),
+                  isDense: true,
+                  filled: true,
+                  fillColor: AppColors.cardSurface,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    borderSide: BorderSide(color: AppColors.borderSubtle),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    borderSide: BorderSide(color: AppColors.borderSubtle),
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(
+              height: 36,
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                scrollDirection: Axis.horizontal,
+                children: [
+                  _CategoryPill(
+                    label: 'Todas',
+                    icon: Icons.apps_rounded,
+                    selected: _categoria == null,
+                    onTap: () => setState(() => _categoria = null),
+                  ),
+                  ...CategoriaItem.values.map(
+                    (cat) => Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: _CategoryPill(
+                        label: cat.label,
+                        icon: cat.icon,
+                        selected: _categoria == cat,
+                        onTap: () => setState(
+                          () => _categoria = _categoria == cat ? null : cat,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: filtrados.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          widget.itens.isEmpty
+                              ? 'Todos os seus itens salvos já estão neste roteiro.'
+                              : 'Nenhum item salvo encontrado para este filtro.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: AppColors.textDark.withValues(alpha: 0.7),
+                          ),
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                      itemCount: filtrados.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) {
+                        final item = filtrados[index];
+                        final selecionado = _selecionados.contains(item.id);
+                        final local =
+                            partesLocalizacaoItem(item).firstOrNull ?? '';
+                        final thumbSize = escala > 1.3 ? 52.0 : 46.0;
+                        return AnimatedBuilder(
+                          animation: ImagemReconhecimentoService.instance,
+                          builder: (context, _) {
+                            final bytes = ImagemReconhecimentoService.instance
+                                .bytesParaItem(item.id);
+                            return Material(
+                              color: selecionado
+                                  ? AppColors.activePrimary.withValues(
+                                      alpha: 0.14,
+                                    )
+                                  : AppColors.cardSurface,
+                              borderRadius: BorderRadius.circular(18),
+                              child: InkWell(
+                                onTap: () => _alternar(item.id),
+                                borderRadius: BorderRadius.circular(18),
+                                child: Container(
+                                  padding: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(
+                                      color: selecionado
+                                          ? AppColors.activePrimary
+                                          : AppColors.borderSubtle,
+                                      width: selecionado ? 2 : 1,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      if (bytes != null) ...[
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          child: Image.memory(
+                                            bytes,
+                                            width: thumbSize,
+                                            height: thumbSize,
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                      ] else ...[
+                                        Icon(
+                                          item.categoria.icon,
+                                          color: AppColors.activePrimary,
+                                          size: 22,
+                                        ),
+                                        const SizedBox(width: 12),
+                                      ],
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              item.nome,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: AppColors.textDark,
+                                                fontSize: 15.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              local.isNotEmpty
+                                                  ? '${item.categoria.label} · $local'
+                                                  : item.categoria.label,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: AppColors.textDark
+                                                    .withValues(alpha: 0.68),
+                                                fontSize: 12.5,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (selecionado) ...[
+                                        const SizedBox(width: 8),
+                                        Icon(
+                                          Icons.auto_awesome_rounded,
+                                          color: AppColors.activePrimary,
+                                          size: 20,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.activeAction,
+                    foregroundColor: AppColors.textDark,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  onPressed: _selecionados.isEmpty
+                      ? null
+                      : () {
+                          final escolhidos = widget.itens
+                              .where((i) => _selecionados.contains(i.id))
+                              .toList(growable: false);
+                          Navigator.of(context).pop(escolhidos);
+                        },
+                  child: Text(
+                    _selecionados.isEmpty
+                        ? 'Selecione itens para adicionar'
+                        : 'Adicionar ao roteiro (${_selecionados.length})',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
               ),
             ),
           ],

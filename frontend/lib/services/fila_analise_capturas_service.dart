@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/captura_ia_service.dart';
+import 'package:frontend/services/imagem_reconhecimento_service.dart';
 import 'package:frontend/services/taxa_cambio_service.dart';
 import 'package:frontend/state/app_state.dart';
 
@@ -551,6 +552,14 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
     final idItem = resultado.itemSalvoId?.trim().isNotEmpty == true
         ? resultado.itemSalvoId!.trim()
         : 'ia-$loteId-$indice';
+    final sugestoesTexto = resultado.sugestoesEndereco.isNotEmpty
+        ? 'Opções encontradas: ${resultado.sugestoesEndereco.join(' | ')}'
+        : '';
+    final comentarioFinal = [
+      if (resultado.comentario.trim().isNotEmpty) resultado.comentario.trim(),
+      if (sugestoesTexto.isNotEmpty) sugestoesTexto,
+    ].join('\n');
+
     final itemGlobal = ItemRoteiro(
       id: idItem,
       // Os itens pertencem à biblioteca pessoal até o usuário os colocar em
@@ -564,8 +573,8 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
           ? resultado.bairroOuRegiao
           : 'A confirmar',
       endereco: resultado.endereco,
-      latitude: 0,
-      longitude: 0,
+      latitude: resultado.latitude ?? 0,
+      longitude: resultado.longitude ?? 0,
       diaPrevisto: 1,
       horarioInicio: '12:30',
       duracaoMinutos: 60,
@@ -579,9 +588,7 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
           ) ??
           0,
       pagoAntecipadamente: false,
-      codigoReserva: resultado.veioDaApi
-          ? 'IA-${resultado.modeloEfetivo ?? 'API'}'
-          : 'IA-LOCAL',
+      codigoReserva: '',
       status: 'Desejado',
       prioridade: 1,
       avaliacao: 0,
@@ -590,14 +597,15 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
         'Digitalizado',
         lote.origem,
         resultado.categoria.label,
-        if (resultado.veioDaApi) 'IA',
         if (resultado.requerRevisao) 'Requer revisão',
-        if (resultado.completudeDados.trim().isNotEmpty)
-          'Completude: ${resultado.completudeDados}',
       ],
-      comentario: resultado.comentario,
+      comentario: comentarioFinal,
     );
     StaAppState.instance.adicionarSugestaoRecebidaDaIa(itemGlobal);
+    final previewBytes = _imagensOriginaisPorLote[loteId]?[indice]?.previewBytes;
+    if (previewBytes != null && previewBytes.isNotEmpty) {
+      unawaited(ImagemReconhecimentoService.instance.salvarParaItem(idItem, previewBytes));
+    }
 
     _atualizarLote(
       loteId,

@@ -40,7 +40,8 @@ public sealed class WorkerExtracaoPrints(
                 Guid.Empty,
                 job.NomeArquivoOriginal,
                 job.CaminhoArquivoTemporario ?? string.Empty,
-                job.MimeType))
+                job.MimeType,
+                job.TextoOcr))
             .ToListAsync(ct);
 
         foreach (var comando in pendentes)
@@ -123,9 +124,14 @@ public sealed class WorkerExtracaoPrints(
             }
 
             var bytes = await File.ReadAllBytesAsync(caminhoTemporario, ct);
+            var textoOcr = string.IsNullOrWhiteSpace(comando.TextoOcr)
+                ? job.TextoOcr
+                : comando.TextoOcr;
+
             var resultado = await analisador.AnalisarImagemAsync(
                 bytes,
                 job.MimeType,
+                textoOcr,
                 ct);
 
             cronometro.Stop();

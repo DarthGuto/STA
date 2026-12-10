@@ -40,4 +40,11 @@ public interface IExtratorDeItem
         byte[] imagem,
         string mimeType,
         CancellationToken ct = default);
+
+    Task<Result<IReadOnlyList<ItemExtraido>>> ExtrairAsync(
+        byte[] imagem,
+        string mimeType,
+        string? textoOcr,
+        CancellationToken ct = default) =>
+        ExtrairAsync(imagem, mimeType, ct);
 }

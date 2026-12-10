@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:frontend/services/configuracao_provedor_ia_service.dart';
+import 'package:frontend/services/debug_ia_telemetry_service.dart';
+import 'package:frontend/services/imagem_otimizacao_service.dart';
 import 'package:http/http.dart' as http;
 
 class ItemCardapioTraduzido {
@@ -59,12 +62,22 @@ class CardapioIaService {
       );
     }
 
-    final base64 = base64Encode(bytes);
+    final sw = Stopwatch()..start();
+    final preparada = await ImagemOtimizacaoService.instance.prepararParaIa(
+      bytes,
+      maxLado: 1280,
+    );
+    String? textoBruto;
+    final mimeEfetivo = preparada.mimeType ?? mimeType;
+    final base64 = base64Encode(preparada.bytes);
+    final blocoOcr = preparada.textoOcr != null
+        ? '\nTexto extraído por OCR local na imagem original (use como apoio para ortografia e valores):\n${preparada.textoOcr}\n'
+        : '';
     final prompt = '''
 Você traduz cardápios para português e preserva fielmente os dados impressos.
 Retorne somente JSON no formato:
 {"restaurantName":null,"sourceLanguage":"...","items":[{"section":"...","originalName":"...","translatedName":"...","shortDescription":"...","price":null,"currency":null,"ingredients":[],"alerts":[],"confidence":"high|medium|low","reviewReason":null}]}
-Extraia todos os pratos e bebidas legíveis. Preserve o nome original e traduza o nome e a descrição. Não invente ingrediente, preço, moeda ou nome do restaurante. Só inclua em ingredients/alerts itens explícitos ou claramente identificáveis no texto; não faça afirmações de segurança alimentar. Use reviewReason para indicar texto cortado, ilegível ou ambíguo. Mantenha a ordem e as seções do cardápio.
+Extraia todos os pratos e bebidas legíveis. Preserve o nome original e traduza o nome e a descrição. Não invente ingrediente, preço, moeda ou nome do restaurante. Só inclua em ingredients/alerts itens explícitos ou claramente identificáveis no texto; não faça afirmações de segurança alimentar. Use reviewReason para indicar texto cortado, ilegível ou ambíguo. Mantenha a ordem e as seções do cardápio.$blocoOcr
 ''';
     final endpoint = config.provedor.endpoint;
     final Uri uri;
@@ -82,7 +95,7 @@ Extraia todos os pratos e bebidas legíveis. Preserve o nome original e traduza 
             'parts': [
               {'text': prompt},
               {
-                'inline_data': {'mime_type': mimeType, 'data': base64},
+                'inline_data': {'mime_type': mimeEfetivo, 'data': base64},
               },
             ],
           },
@@ -116,7 +129,7 @@ Extraia todos os pratos e bebidas legíveis. Preserve o nome original e traduza 
               {'type': 'text', 'text': prompt},
               {
                 'type': 'image_url',
-                'image_url': {'url': 'data:$mimeType;base64,$base64'},
+                'image_url': {'url': 'data:$mimeEfetivo;base64,$base64'},
               },
             ],
           },
@@ -138,49 +151,87 @@ Extraia todos os pratos e bebidas legíveis. Preserve o nome original e traduza 
     } finally {
       client.close();
     }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw StateError(
-        'O provedor de IA retornou HTTP ${response.statusCode}. Confira o modelo e a chave configurados.',
-      );
-    }
+    try {
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw StateError(
+          'O provedor de IA retornou HTTP ${response.statusCode}. Confira o modelo e a chave configurados.',
+        );
+      }
 
-    final root = jsonDecode(response.body);
-    final text = config.provedor == ProvedorIaPessoal.gemini
-        ? _textoGemini(root)
-        : _textoOpenAi(root);
-    final decoded = jsonDecode(text);
-    if (decoded is! Map) {
-      throw const FormatException(
-        'A resposta do cardápio veio em formato inválido.',
+      final root = jsonDecode(response.body);
+      final text = config.provedor == ProvedorIaPessoal.gemini
+          ? _textoGemini(root)
+          : _textoOpenAi(root);
+      textoBruto = text;
+      final decoded = jsonDecode(text);
+      if (decoded is! Map) {
+        throw const FormatException(
+          'A resposta do cardápio veio em formato inválido.',
+        );
+      }
+      final rawItems = decoded['items'] ?? decoded['itens'];
+      if (rawItems is! List || rawItems.isEmpty) {
+        throw const FormatException(
+          'Não encontrei itens legíveis neste cardápio.',
+        );
+      }
+      final items = rawItems
+          .whereType<Map>()
+          .map(_item)
+          .where((item) => item.nomeOriginal.isNotEmpty)
+          .toList(growable: false);
+      if (items.isEmpty) {
+        throw const FormatException(
+          'Não encontrei itens legíveis neste cardápio.',
+        );
+      }
+      final analise = AnaliseCardapio(
+        nomeRestaurante:
+            (decoded['restaurantName'] ?? decoded['nomeRestaurante'] ?? '')
+                .toString()
+                .trim(),
+        idiomaOriginal:
+            (decoded['sourceLanguage'] ?? decoded['idiomaOriginal'] ?? '')
+                .toString()
+                .trim(),
+        itens: items,
       );
-    }
-    final rawItems = decoded['items'] ?? decoded['itens'];
-    if (rawItems is! List || rawItems.isEmpty) {
-      throw const FormatException(
-        'Não encontrei itens legíveis neste cardápio.',
+      unawaited(
+        DebugIaTelemetryService.instance.registrar(
+          fluxo: 'cardapio',
+          pipeline: 'BYOK:${config.provedor.name}:${config.modelo}',
+          chavePessoalPresente: true,
+          bytesOriginais: bytes.lengthInBytes,
+          bytesOtimizados: preparada.bytes.lengthInBytes,
+          maxLado: 1280,
+          ocrTexto: preparada.textoOcr,
+          duracaoMs: sw.elapsedMilliseconds,
+          respostaBrutaIa: textoBruto,
+          resultadoParseado: {
+            'restaurante': analise.nomeRestaurante,
+            'idioma': analise.idiomaOriginal,
+            'itensCount': analise.itens.length,
+          },
+        ),
       );
-    }
-    final items = rawItems
-        .whereType<Map>()
-        .map(_item)
-        .where((item) => item.nomeOriginal.isNotEmpty)
-        .toList(growable: false);
-    if (items.isEmpty) {
-      throw const FormatException(
-        'Não encontrei itens legíveis neste cardápio.',
+      return analise;
+    } catch (erro) {
+      unawaited(
+        DebugIaTelemetryService.instance.registrar(
+          fluxo: 'cardapio',
+          pipeline: 'BYOK:${config.provedor.name}:${config.modelo}',
+          chavePessoalPresente: true,
+          bytesOriginais: bytes.lengthInBytes,
+          bytesOtimizados: preparada.bytes.lengthInBytes,
+          maxLado: 1280,
+          ocrTexto: preparada.textoOcr,
+          duracaoMs: sw.elapsedMilliseconds,
+          respostaBrutaIa: textoBruto,
+          erro: erro.toString(),
+        ),
       );
+      rethrow;
     }
-    return AnaliseCardapio(
-      nomeRestaurante:
-          (decoded['restaurantName'] ?? decoded['nomeRestaurante'] ?? '')
-              .toString()
-              .trim(),
-      idiomaOriginal:
-          (decoded['sourceLanguage'] ?? decoded['idiomaOriginal'] ?? '')
-              .toString()
-              .trim(),
-      itens: items,
-    );
   }
 
   ItemCardapioTraduzido _item(Map item) {

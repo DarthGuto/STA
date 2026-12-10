@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -127,6 +128,8 @@ public static class ExtracaoEndpoints
 
             var comandos = new List<ComandoExtracaoPrint>(arquivos.Count);
 
+            var textosOcrPorIndice = LerTextosOcr(form);
+
             try
             {
                 for (var indice = 0; indice < arquivos.Count; indice++)
@@ -137,6 +140,7 @@ public static class ExtracaoEndpoints
                     var jobId = Guid.NewGuid();
                     var caminhoTemporario = Path.Combine(pastaLote, $"{jobId:N}{extensao}");
                     var nomeOriginal = Path.GetFileName(arquivo.FileName);
+                    textosOcrPorIndice.TryGetValue(indice, out var textoOcr);
 
                     if (string.IsNullOrWhiteSpace(nomeOriginal))
                     {
@@ -166,6 +170,7 @@ public static class ExtracaoEndpoints
                         OrdemNoLote = indice,
                         NomeArquivoOriginal = nomeOriginal,
                         MimeType = mime,
+                        TextoOcr = textoOcr,
                         CaminhoArquivoTemporario = caminhoTemporario,
                         ArquivoTemporarioExpiraEm = DateTimeOffset.UtcNow.AddHours(24),
                         Status = StatusJobExtracao.Pendente,
@@ -182,7 +187,8 @@ public static class ExtracaoEndpoints
                         Guid.Empty,
                         nomeOriginal,
                         caminhoTemporario,
-                        mime));
+                        mime,
+                        textoOcr));
                 }
 
                 db.LotesAnaliseImagem.Add(lote);
@@ -281,7 +287,8 @@ public static class ExtracaoEndpoints
                     Guid.Empty,
                     job.NomeArquivoOriginal,
                     caminhoTemporario,
-                    job.MimeType),
+                    job.MimeType,
+                    job.TextoOcr),
                 ct);
 
             return Results.Accepted(
@@ -472,9 +479,47 @@ public static class ExtracaoEndpoints
                     item.Nome,
                     item.Categoria,
                     item.Endereco,
+                    item.ValorEstimado,
+                    item.Moeda,
+                    item.Notas,
                     item.RequerRevisao,
                     item.CompletudeDados.ToString()))
                 .ToList());
+
+    private static Dictionary<int, string> LerTextosOcr(IFormCollection form)
+    {
+        var resultado = new Dictionary<int, string>();
+        var raw = form["textosOcr"].ToString();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return resultado;
+        }
+
+        try
+        {
+            var mapa = JsonSerializer.Deserialize<Dictionary<string, string?>>(raw);
+            if (mapa is null)
+            {
+                return resultado;
+            }
+
+            foreach (var (chave, valor) in mapa)
+            {
+                if (int.TryParse(chave, out var indice)
+                    && indice >= 0
+                    && !string.IsNullOrWhiteSpace(valor))
+                {
+                    resultado[indice] = valor.Trim();
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Se o JSON de OCR vier malformado, segue o processamento apenas com a imagem.
+        }
+
+        return resultado;
+    }
 
     private sealed record LoteAnaliseImagemResponse(
         Guid LoteId,
@@ -526,6 +571,9 @@ public static class ExtracaoEndpoints
         string Nome,
         string Categoria,
         string? Endereco,
+        decimal? ValorEstimado,
+        string? Moeda,
+        string? Notas,
         bool RequerRevisao,
         string CompletudeDados);
 }

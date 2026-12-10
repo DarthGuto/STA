@@ -29,6 +29,14 @@ enum ProvedorIaPessoal {
     ProvedorIaPessoal.groq => 'https://api.groq.com',
     ProvedorIaPessoal.mistral => 'https://api.mistral.ai',
   };
+
+  String get modeloExemplo => switch (this) {
+    ProvedorIaPessoal.gemini => 'gemini-3.5-flash-lite',
+    ProvedorIaPessoal.openAi => 'gpt-4o-mini',
+    ProvedorIaPessoal.openRouter => 'google/gemini-2.5-flash',
+    ProvedorIaPessoal.groq => 'meta-llama/llama-4-scout-17b-16e-instruct',
+    ProvedorIaPessoal.mistral => 'pixtral-12b-2409',
+  };
 }
 
 @immutable
@@ -84,6 +92,19 @@ class ConfiguracaoProvedorIaService {
       (defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.android);
 
+  static String normalizarModelo(ProvedorIaPessoal provedor, String modelo) {
+    var limpo = modelo.trim();
+    if (provedor == ProvedorIaPessoal.gemini) {
+      limpo = limpo
+          .toLowerCase()
+          .replaceFirst(RegExp(r'^models/'), '')
+          .replaceAll(RegExp(r'\s+'), '-')
+          .replaceAll(RegExp(r'-{2,}'), '-')
+          .replaceAll(RegExp(r'^-+|-+$'), '');
+    }
+    return limpo;
+  }
+
   Future<ConfiguracaoProvedorIa> carregar() async {
     final providerRaw = await _storage.read(key: await _key('provider'));
     final model = await _storage.read(key: await _key('model'));
@@ -94,7 +115,7 @@ class ConfiguracaoProvedorIaService {
     );
     return ConfiguracaoProvedorIa(
       provedor: provider,
-      modelo: model ?? '',
+      modelo: normalizarModelo(provider, model ?? ''),
       chaveConfigurada: apiKey?.trim().isNotEmpty == true,
     );
   }
@@ -114,7 +135,10 @@ class ConfiguracaoProvedorIaService {
       );
     }
     await _storage.write(key: await _key('provider'), value: provedor.name);
-    await _storage.write(key: await _key('model'), value: modelo.trim());
+    await _storage.write(
+      key: await _key('model'),
+      value: normalizarModelo(provedor, modelo),
+    );
     if (removerChave) {
       await _storage.delete(key: await _key('api_key'));
     } else if (novaChave?.trim().isNotEmpty == true) {

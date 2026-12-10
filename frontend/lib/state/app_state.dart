@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/estado_app_sync_service.dart';
+import 'package:frontend/services/imagem_reconhecimento_service.dart';
 import 'package:frontend/services/item_salvo_sync_service.dart';
 import 'package:frontend/services/taxa_cambio_service.dart';
 import 'package:frontend/state/web_storage_helper.dart';
@@ -124,9 +126,11 @@ class StaAppState extends ChangeNotifier {
   final List<ItemRoteiro> _sugestoesGlobais = [];
   final Set<String> _itensNovosDaIa = <String>{};
   final List<ItemRoteiro> _standByCapturas = [];
+  final Set<String> _idsItensExcluidos = <String>{};
   final Map<String, Future<ItemRoteiro>> _criacaoRemotaEmAndamento = {};
   int _revisaoPersistencia = 0;
   String? _erroPersistencia;
+  bool _erroPersistenciaEhSessao = false;
 
   List<RoteiroModel> get roteiros => _roteiros;
   ModoAparencia get modoAparencia => _modoAparencia;
@@ -139,6 +143,7 @@ class StaAppState extends ChangeNotifier {
   }
 
   String? get erroPersistencia => _erroPersistencia;
+  bool get erroPersistenciaEhSessao => _erroPersistenciaEhSessao;
   ModoInclusaoPadrao get modoInclusaoPadrao => _modoInclusaoPadrao;
   PerfilResolucaoCamera get perfilResolucaoCamera => _perfilResolucaoCamera;
   PoliticaRedeEnvio get politicaRedeEnvio => _politicaRedeEnvio;
@@ -146,6 +151,19 @@ class StaAppState extends ChangeNotifier {
   bool get exibirDiaComData => _exibirDiaComData;
   List<ItemRoteiro> get sugestoesGlobais =>
       List.unmodifiable(_sugestoesGlobais);
+
+  List<ItemRoteiro> get itensPendentesRevisao => List.unmodifiable(
+    itensSalvos.where((item) => item.tags.contains('Requer revisão')),
+  );
+
+  void marcarItemRevisado(String itemId) {
+    final atual = itensSalvos.where((i) => i.id == itemId).firstOrNull;
+    if (atual == null || !atual.tags.contains('Requer revisão')) return;
+    final novasTags = atual.tags
+        .where((tag) => tag != 'Requer revisão')
+        .toList(growable: false);
+    atualizarItemSalvo(atual.copyWith(tags: novasTags));
+  }
 
   bool itemFoiRecebidoDaIaENaoAberto(String itemId) =>
       _itensNovosDaIa.contains(itemId);
@@ -285,6 +303,7 @@ class StaAppState extends ChangeNotifier {
       'dias': r.dias,
       'isFavorito': r.isFavorito,
       'statusTag': r.statusTag,
+      'imagemCapaUrl': r.imagemCapaUrl,
       'corBase': r.corBase.toARGB32(),
       'corOnda1': r.corOnda1.toARGB32(),
       'corOnda2': r.corOnda2.toARGB32(),
@@ -316,6 +335,7 @@ class StaAppState extends ChangeNotifier {
       dias: (json['dias'] as num?)?.toInt() ?? 1,
       isFavorito: json['isFavorito'] == true,
       statusTag: (json['statusTag'] ?? 'Roteiro em planejamento').toString(),
+      imagemCapaUrl: (json['imagemCapaUrl'] ?? '').toString(),
       corBase: Color(
         (json['corBase'] as num?)?.toInt() ?? AppColors.tealPrimary.toARGB32(),
       ),
@@ -360,6 +380,7 @@ class StaAppState extends ChangeNotifier {
       'modoAparencia': _modoAparencia.name,
       'sugestoesGlobais': _sugestoesGlobais.map(itemParaJson).toList(),
       'standByCapturas': _standByCapturas.map(itemParaJson).toList(),
+      'idsItensExcluidos': _idsItensExcluidos.toList(),
     });
   }
 
@@ -617,6 +638,7 @@ class StaAppState extends ChangeNotifier {
 
     _sugestoesGlobais.removeWhere((item) => idsApi.contains(item.id));
     for (final remoto in itensApi.reversed) {
+      if (_idsItensExcluidos.contains(remoto.id)) continue;
       final estaEmRoteiro = itensEmRoteiros.contains(remoto.id);
       final estaEmStandBy = _standByCapturas.any(
         (item) => item.id == remoto.id,
@@ -716,6 +738,7 @@ class StaAppState extends ChangeNotifier {
         }
       }
     }
+    unawaited(ImagemReconhecimentoService.instance.migrarId(idAntigo, remoto.id));
     _salvarEstadoPersistido();
     notifyListeners();
   }
@@ -732,6 +755,7 @@ class StaAppState extends ChangeNotifier {
     _moedaPreferida = MoedaPreferida.usd;
     _sugestoesGlobais.clear();
     _standByCapturas.clear();
+    _idsItensExcluidos.clear();
     AppColors.modoDaltonico = false;
   }
 
@@ -884,6 +908,14 @@ class StaAppState extends ChangeNotifier {
         }
       }
 
+      final rawExcluidos = decoded['idsItensExcluidos'];
+      if (rawExcluidos is List) {
+        for (final entry in rawExcluidos) {
+          final id = entry?.toString().trim() ?? '';
+          if (id.isNotEmpty) _idsItensExcluidos.add(id);
+        }
+      }
+
       AppColors.modoDaltonico = decoded['modoDaltonico'] == true;
       return true;
     } catch (erro) {
@@ -898,6 +930,7 @@ class StaAppState extends ChangeNotifier {
     final chave = _chavePersistenciaAtual;
     if (chave == null) return;
     _erroPersistencia = null;
+    _erroPersistenciaEhSessao = false;
 
     try {
       final snapshot = exportarSnapshotJson();
@@ -905,7 +938,7 @@ class StaAppState extends ChangeNotifier {
       _revisaoPersistencia++;
       EstadoAppSyncService.instance.salvarSemBloquearInterface(
         snapshot,
-        onError: _registrarErroPersistencia,
+        onError: (erro) => _registrarErroPersistencia(erro, remoto: true),
       );
       _garantirCotacoes();
     } catch (erro) {
@@ -934,9 +967,20 @@ class StaAppState extends ChangeNotifier {
     );
   }
 
-  void _registrarErroPersistencia(Object erro) {
+  void _registrarErroPersistencia(Object erro, {bool remoto = false}) {
     debugPrint('Não foi possível salvar os dados da conta: $erro');
-    _erroPersistencia = 'Não foi possível salvar algumas alterações neste dispositivo. Confira o espaço e as permissões de armazenamento.';
+    final textoErro = erro.toString().toLowerCase();
+    final ehSessao =
+        remoto &&
+        (textoErro.contains('sessão expirou') ||
+            textoErro.contains('http 401') ||
+            textoErro.contains('http 403'));
+    _erroPersistenciaEhSessao = ehSessao;
+    _erroPersistencia = !remoto
+        ? 'Não foi possível salvar algumas alterações neste aparelho. Confira o espaço e as permissões.'
+        : ehSessao
+        ? 'Sua sessão expirou. Entre novamente para sincronizar suas alterações.'
+        : 'As alterações estão salvas neste aparelho, mas falhou ao sincronizar com sua conta. Verifique a conexão.';
     notifyListeners();
   }
 
@@ -945,12 +989,42 @@ class StaAppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool _ordenarFavoritoNoTopo() {
-    final favIndex = _roteiros.indexWhere((r) => r.isFavorito);
-    if (favIndex > 0) {
-      final fav = _roteiros.removeAt(favIndex);
-      _roteiros.insert(0, fav);
+  Future<bool> tentarSincronizarAgora() async {
+    final chave = _chavePersistenciaAtual;
+    if (chave == null) return false;
+    _erroPersistencia = null;
+    _erroPersistenciaEhSessao = false;
+    notifyListeners();
+
+    try {
+      final snapshot = exportarSnapshotJson();
+      _gravarSnapshotLocal(snapshot, chave: chave);
+      _revisaoPersistencia++;
+      await EstadoAppSyncService.instance.salvarSnapshot(snapshot);
+      _garantirCotacoes();
+      notifyListeners();
       return true;
+    } catch (erro) {
+      _registrarErroPersistencia(erro, remoto: true);
+      return false;
+    }
+  }
+
+  bool _ordenarFavoritoNoTopo() {
+    if (_roteiros.length <= 1) return false;
+    final ordemAnterior = _roteiros.map((r) => r.id).toList(growable: false);
+    _roteiros.sort((a, b) {
+      if (a.isFavorito != b.isFavorito) {
+        return a.isFavorito ? -1 : 1;
+      }
+      final cmp = _normalizarBusca(a.titulo).compareTo(
+        _normalizarBusca(b.titulo),
+      );
+      if (cmp != 0) return cmp;
+      return a.titulo.toLowerCase().compareTo(b.titulo.toLowerCase());
+    });
+    for (var i = 0; i < _roteiros.length; i++) {
+      if (_roteiros[i].id != ordemAnterior[i]) return true;
     }
     return false;
   }
@@ -962,10 +1036,203 @@ class StaAppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  ({int roteirosImportados, int itensImportados, int sugestoesImportadas})
+  importarArquivoJson(String rawJson, {bool apenasItens = false}) {
+    final decoded = jsonDecode(rawJson);
+
+    final listaRoteirosJson = <Map<String, dynamic>>[];
+    final listaSugestoesJson = <Map<String, dynamic>>[];
+    dynamic datasImportadas;
+
+    if (decoded is List) {
+      for (final entry in decoded) {
+        if (entry is Map<String, dynamic>) listaSugestoesJson.add(entry);
+      }
+    } else if (decoded is Map<String, dynamic>) {
+      datasImportadas = decoded['datasInicioPorRoteiro'];
+      final rawImagens = decoded['imagensBase64'];
+      if (rawImagens is Map<String, dynamic>) {
+        for (final entry in rawImagens.entries) {
+          final base64Str = entry.value?.toString().trim() ?? '';
+          if (base64Str.isEmpty) continue;
+          try {
+            final bytes = base64Decode(base64Str);
+            if (bytes.isNotEmpty) {
+              unawaited(
+                ImagemReconhecimentoService.instance.salvarParaItem(
+                  entry.key,
+                  bytes,
+                ),
+              );
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (decoded['roteiros'] is List) {
+        for (final entry in decoded['roteiros'] as List) {
+          if (entry is Map<String, dynamic>) listaRoteirosJson.add(entry);
+        }
+      } else if (decoded['roteiro'] is Map<String, dynamic>) {
+        listaRoteirosJson.add(decoded['roteiro'] as Map<String, dynamic>);
+      }
+
+      for (final chave in const ['sugestoesGlobais', 'itens', 'items']) {
+        if (decoded[chave] is List) {
+          for (final entry in decoded[chave] as List) {
+            if (entry is Map<String, dynamic>) listaSugestoesJson.add(entry);
+          }
+        }
+      }
+    } else {
+      throw const FormatException(
+        'O arquivo precisa conter um objeto ou lista JSON válido.',
+      );
+    }
+
+    if (apenasItens && listaRoteirosJson.isNotEmpty) {
+      for (final roteiroMap in listaRoteirosJson) {
+        final rawItens = roteiroMap['itens'] ?? roteiroMap['items'];
+        if (rawItens is List) {
+          for (final entry in rawItens) {
+            if (entry is Map<String, dynamic>) listaSugestoesJson.add(entry);
+          }
+        }
+      }
+      listaRoteirosJson.clear();
+    }
+
+    if (listaRoteirosJson.isEmpty && listaSugestoesJson.isEmpty) {
+      throw const FormatException(
+        'Nenhum roteiro ou item reconhecido no arquivo (.json / .sta).',
+      );
+    }
+
+    var roteirosImportados = 0;
+    var itensImportados = 0;
+    var sugestoesImportadas = 0;
+    final itensParaSincronizar = <ItemRoteiro>[];
+
+    for (final roteiroMap in listaRoteirosJson) {
+      final roteiro = roteiroDeJson(roteiroMap);
+      final idFinal = roteiro.id.trim().isEmpty
+          ? 'rot-${DateTime.now().microsecondsSinceEpoch}'
+          : roteiro.id.trim();
+
+      final itensCorrigidos = <ItemRoteiro>[];
+      for (var i = 0; i < roteiro.itens.length; i++) {
+        final item = roteiro.itens[i];
+        final itemId = item.id.trim().isEmpty
+            ? 'imp-${DateTime.now().microsecondsSinceEpoch}-$i'
+            : item.id;
+        final ajustado = item.copyWith(id: itemId, roteiroId: idFinal);
+        itensCorrigidos.add(ajustado);
+        itensParaSincronizar.add(ajustado);
+      }
+
+      final modelo = RoteiroModel(
+        id: idFinal,
+        titulo: roteiro.titulo,
+        destino: roteiro.destino,
+        dias: roteiro.dias,
+        isFavorito: roteiro.isFavorito || _roteiros.isEmpty,
+        statusTag: roteiro.statusTag,
+        imagemCapaUrl: roteiro.imagemCapaUrl,
+        corBase: roteiro.corBase,
+        corOnda1: roteiro.corOnda1,
+        corOnda2: roteiro.corOnda2,
+        corOnda3: roteiro.corOnda3,
+        corSol: roteiro.corSol,
+        itens: itensCorrigidos,
+      );
+
+      final idxExistente = _roteiros.indexWhere((r) => r.id == idFinal);
+      if (idxExistente >= 0) {
+        _roteiros[idxExistente] = modelo;
+      } else {
+        _roteiros.insert(0, modelo);
+      }
+
+      if (datasImportadas is Map<String, dynamic>) {
+        final dataStr = datasImportadas[idFinal]?.toString() ?? '';
+        final parsed = DateTime.tryParse(dataStr);
+        if (parsed != null) {
+          _datasInicioPorRoteiro[idFinal] = DateTime(
+            parsed.year,
+            parsed.month,
+            parsed.day,
+          );
+        }
+      }
+
+      roteirosImportados++;
+      itensImportados += itensCorrigidos.length;
+    }
+
+    for (var i = 0; i < listaSugestoesJson.length; i++) {
+      final item = itemDeJson(listaSugestoesJson[i]);
+      final itemId = item.id.trim().isEmpty
+          ? 'imp-sug-${DateTime.now().microsecondsSinceEpoch}-$i'
+          : item.id;
+      final ajustado = item.copyWith(id: itemId, roteiroId: '');
+      final idxExistente = _sugestoesGlobais.indexWhere((s) => s.id == itemId);
+      if (idxExistente >= 0) {
+        _sugestoesGlobais[idxExistente] = ajustado;
+      } else {
+        _sugestoesGlobais.insert(0, ajustado);
+      }
+      itensParaSincronizar.add(ajustado);
+      sugestoesImportadas++;
+    }
+
+    _ordenarFavoritoNoTopo();
+    _salvarEstadoPersistido();
+    notifyListeners();
+    for (final item in itensParaSincronizar) {
+      unawaited(_sincronizarNovoItem(item));
+    }
+
+    return (
+      roteirosImportados: roteirosImportados,
+      itensImportados: itensImportados,
+      sugestoesImportadas: sugestoesImportadas,
+    );
+  }
+
   void definirDestinoRoteiro(String roteiroId, String destino) {
     final roteiro = _roteiros.where((item) => item.id == roteiroId).firstOrNull;
     if (roteiro == null || roteiro.destino == destino.trim()) return;
     roteiro.atualizarDestino(destino);
+    _salvarEstadoPersistido();
+    notifyListeners();
+  }
+
+  void definirImagemCapaRoteiro(
+    String roteiroId, {
+    String? imageUrl,
+    Uint8List? bytesLocais,
+    bool remover = false,
+  }) {
+    final roteiro = _roteiros.where((item) => item.id == roteiroId).firstOrNull;
+    if (roteiro == null) return;
+    final chaveCapa = 'capa_$roteiroId';
+
+    if (remover) {
+      roteiro.atualizarImagemCapaUrl('');
+      unawaited(ImagemReconhecimentoService.instance.remover(chaveCapa));
+    } else if (bytesLocais != null && bytesLocais.isNotEmpty) {
+      roteiro.atualizarImagemCapaUrl('');
+      unawaited(
+        ImagemReconhecimentoService.instance.salvarParaItem(
+          chaveCapa,
+          bytesLocais,
+        ),
+      );
+    } else if (imageUrl != null) {
+      roteiro.atualizarImagemCapaUrl(imageUrl);
+      unawaited(ImagemReconhecimentoService.instance.remover(chaveCapa));
+    }
+
     _salvarEstadoPersistido();
     notifyListeners();
   }
@@ -996,12 +1263,25 @@ class StaAppState extends ChangeNotifier {
     final cargaPorDia = <int, int>{
       for (var dia = 1; dia <= totalDias; dia++) dia: 0,
     };
+    final itensPorDia = <int, int>{
+      for (var dia = 1; dia <= totalDias; dia++) dia: 0,
+    };
     final categoriasPorDia = <int, Map<CategoriaItem, int>>{
       for (var dia = 1; dia <= totalDias; dia++) dia: {},
     };
     final ocupacoesPorDia = <int, List<(int inicio, int fim)>>{
       for (var dia = 1; dia <= totalDias; dia++) dia: [],
     };
+    final zonasPorDia = <int, Set<String>>{
+      for (var dia = 1; dia <= totalDias; dia++) dia: {},
+    };
+    final almocoPorDia = <int, bool>{
+      for (var dia = 1; dia <= totalDias; dia++) dia: false,
+    };
+    final jantarPorDia = <int, bool>{
+      for (var dia = 1; dia <= totalDias; dia++) dia: false,
+    };
+
     int? minutosDaHora(String valor) {
       final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(valor.trim());
       if (match == null) return null;
@@ -1011,13 +1291,56 @@ class StaAppState extends ChangeNotifier {
     String formatarHora(int minutos) =>
         '${(minutos ~/ 60).toString().padLeft(2, '0')}:${(minutos % 60).toString().padLeft(2, '0')}';
 
+    bool consomeTempoDiurno(ItemRoteiro item) =>
+        item.categoria != CategoriaItem.hospedagem;
+
+    String zonaDoItem(ItemRoteiro item) {
+      final bairro = _normalizarBusca(item.bairroOuRegiao);
+      if (bairro.isNotEmpty) return bairro;
+      final local = _normalizarBusca(item.localNome);
+      if (local.isNotEmpty) return local;
+      return '';
+    }
+
+    bool ehJantarPorTextoOuHora(ItemRoteiro item) {
+      final minutos = minutosDaHora(item.horarioInicio);
+      if (minutos != null && minutos >= 16 * 60) return true;
+      final texto = _normalizarBusca(
+        '${item.nome} ${item.subtitulo} ${item.tags.join(' ')}',
+      );
+      return RegExp(
+        r'\b(jantar|dinner|izakaya|bar|noturno|noite)\b',
+      ).hasMatch(texto);
+    }
+
+    int? diaPreferidoExplicito(ItemRoteiro item) {
+      final temRestricaoData =
+          item.tipoAgendamento == TipoAgendamentoItem.dataFixa ||
+          item.tipoAgendamento == TipoAgendamentoItem.janelaValidade;
+      if (temRestricaoData || item.diaPrevisto != 1) {
+        return item.diaPrevisto.clamp(1, totalDias).toInt();
+      }
+      return null;
+    }
+
     for (final item in roteiro.itens) {
       final dia = item.diaPrevisto.clamp(1, totalDias).toInt();
       final contagem = categoriasPorDia[dia]!;
       contagem[item.categoria] = (contagem[item.categoria] ?? 0) + 1;
+      final zona = zonaDoItem(item);
+      if (zona.isNotEmpty) zonasPorDia[dia]!.add(zona);
+      if (item.categoria == CategoriaItem.gastronomia) {
+        if (ehJantarPorTextoOuHora(item)) {
+          jantarPorDia[dia] = true;
+        } else {
+          almocoPorDia[dia] = true;
+        }
+      }
+      if (!consomeTempoDiurno(item)) continue;
+      itensPorDia[dia] = itensPorDia[dia]! + 1;
       final duracaoExistente = item.horarioInicio == 'Dia inteiro'
           ? minutosDisponiveisPorDia
-          : (item.duracaoMinutos ?? 60);
+          : item.duracaoMinutos.clamp(15, 480).toInt();
       cargaPorDia[dia] = cargaPorDia[dia]! + duracaoExistente;
       if (item.horarioInicio == 'Dia inteiro') {
         ocupacoesPorDia[dia]!.add((540, 540 + minutosDisponiveisPorDia));
@@ -1029,26 +1352,52 @@ class StaAppState extends ChangeNotifier {
     final dataInicio = dataInicioDoRoteiro(roteiroId);
     int duracao(ItemRoteiro item) => item.horarioInicio == 'Dia inteiro'
         ? minutosDisponiveisPorDia
-        : (item.duracaoMinutos ?? 60).clamp(15, 480).toInt();
+        : item.duracaoMinutos.clamp(15, 480).toInt();
 
-    int? encontrarHorarioLivre(int dia, int duracaoMinutos) {
+    bool conflita(int dia, int inicio, int fim) => ocupacoesPorDia[dia]!.any(
+      (ocupacao) => inicio < ocupacao.$2 && fim > ocupacao.$1,
+    );
+
+    int? encontrarHorarioLivre(
+      int dia,
+      int duracaoMinutos, {
+      int inicioPreferido = 540,
+    }) {
+      final limiteFim = 540 + minutosDisponiveisPorDia;
       for (
-        var inicio = 540;
-        inicio + duracaoMinutos <= 540 + minutosDisponiveisPorDia;
+        var inicio = inicioPreferido;
+        inicio + duracaoMinutos <= limiteFim;
         inicio += 15
       ) {
-        final fim = inicio + duracaoMinutos;
-        final conflita = ocupacoesPorDia[dia]!.any(
-          (ocupacao) => inicio < ocupacao.$2 && fim > ocupacao.$1,
-        );
-        if (!conflita) return inicio;
+        if (!conflita(dia, inicio, inicio + duracaoMinutos)) return inicio;
+      }
+      for (
+        var inicio = 540;
+        inicio < inicioPreferido && inicio + duracaoMinutos <= limiteFim;
+        inicio += 15
+      ) {
+        if (!conflita(dia, inicio, inicio + duracaoMinutos)) return inicio;
       }
       return null;
     }
 
-    void registrarOcupacao(int dia, int inicio, int duracaoMinutos) {
+    int? encontrarHorarioJantar(int dia, int duracaoMinutos) {
+      for (final inicio in [1170, 1200, 1230, 1140, 1260]) {
+        if (!conflita(dia, inicio, inicio + duracaoMinutos)) return inicio;
+      }
+      return null;
+    }
+
+    void registrarOcupacao(
+      int dia,
+      int inicio,
+      int duracaoMinutos, {
+      required bool contarCargaDiurna,
+    }) {
       ocupacoesPorDia[dia]!.add((inicio, inicio + duracaoMinutos));
-      cargaPorDia[dia] = cargaPorDia[dia]! + duracaoMinutos;
+      if (contarCargaDiurna) {
+        cargaPorDia[dia] = cargaPorDia[dia]! + duracaoMinutos;
+      }
     }
 
     int diaDaData(DateTime data) {
@@ -1084,92 +1433,319 @@ class StaAppState extends ChangeNotifier {
       return List.generate(fim - inicio + 1, (index) => inicio + index);
     }
 
-    int? escolherDia(ItemRoteiro item, {required bool exigirEspaco}) {
-      final permitidos = diasPermitidos(item);
-      if (permitidos.isEmpty) return null;
-      final preferido = item.diaPrevisto;
-      final ordenados = [...permitidos]
-        ..sort((a, b) {
-          final preferenciaA = a == preferido ? 0 : 1;
-          final preferenciaB = b == preferido ? 0 : 1;
-          if (preferenciaA != preferenciaB) {
-            return preferenciaA.compareTo(preferenciaB);
-          }
-          final carga = cargaPorDia[a]!.compareTo(cargaPorDia[b]!);
-          return carga != 0 ? carga : a.compareTo(b);
-        });
-      for (final dia in ordenados) {
-        if (!exigirEspaco ||
-            cargaPorDia[dia]! + duracao(item) <= minutosDisponiveisPorDia) {
-          return dia;
-        }
-      }
-      return null;
-    }
-
-    bool conflita(int dia, int inicio, int fim) => ocupacoesPorDia[dia]!.any(
-      (ocupacao) => inicio < ocupacao.$2 && fim > ocupacao.$1,
-    );
-
     int? horarioFixo(ItemRoteiro item) =>
         item.tipoAgendamento == TipoAgendamentoItem.dataFixa
         ? minutosDaHora(item.horarioInicio)
         : null;
 
+    ({int inicio, bool jantar, bool contaCarga})? slotGastronomiaNoDia(
+      ItemRoteiro item,
+      int dia,
+      int duracaoItem, {
+      required bool exigirEspaco,
+    }) {
+      final fixo = horarioFixo(item);
+      if (fixo != null) {
+        final ehJantar = fixo >= 16 * 60;
+        if (ehJantar && jantarPorDia[dia]!) return null;
+        if (!ehJantar && almocoPorDia[dia]!) return null;
+        if (!ehJantar &&
+            exigirEspaco &&
+            cargaPorDia[dia]! + duracaoItem > minutosDisponiveisPorDia) {
+          return null;
+        }
+        return (inicio: fixo, jantar: ehJantar, contaCarga: !ehJantar);
+      }
+
+      final prefereJantar = ehJantarPorTextoOuHora(item);
+      if (prefereJantar && !jantarPorDia[dia]!) {
+        final horario = encontrarHorarioJantar(dia, duracaoItem);
+        if (horario != null) {
+          return (inicio: horario, jantar: true, contaCarga: false);
+        }
+      }
+      if (!almocoPorDia[dia]!) {
+        final cabeNoDia =
+            !exigirEspaco ||
+            cargaPorDia[dia]! + duracaoItem <= minutosDisponiveisPorDia;
+        if (cabeNoDia) {
+          final horario = encontrarHorarioLivre(
+            dia,
+            duracaoItem,
+            inicioPreferido: 720,
+          );
+          if (horario != null) {
+            return (inicio: horario, jantar: false, contaCarga: true);
+          }
+        }
+      }
+      if (!jantarPorDia[dia]!) {
+        final horario = encontrarHorarioJantar(dia, duracaoItem);
+        if (horario != null) {
+          return (inicio: horario, jantar: true, contaCarga: false);
+        }
+      }
+      return null;
+    }
+
+    double distanciaKm(double lat1, double lng1, double lat2, double lng2) {
+      const r = 6371.0;
+      final dLat = (lat2 - lat1) * math.pi / 180.0;
+      final dLng = (lng2 - lng1) * math.pi / 180.0;
+      final a =
+          math.sin(dLat / 2) * math.sin(dLat / 2) +
+          math.cos(lat1 * math.pi / 180.0) *
+              math.cos(lat2 * math.pi / 180.0) *
+              math.sin(dLng / 2) *
+              math.sin(dLng / 2);
+      return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+    }
+
+    bool temCoordenadas(ItemRoteiro item) =>
+        item.latitude != 0 || item.longitude != 0;
+
+    int pontuacaoDia(ItemRoteiro item, int dia) {
+      final preferido = diaPreferidoExplicito(item);
+      final preferenciaDia = (preferido != null && dia == preferido) ? 0 : 1;
+      final frequencia = categoriasPorDia[dia]![item.categoria] ?? 0;
+      final zona = zonaDoItem(item);
+      final bonusZona =
+          (zona.isNotEmpty && zonasPorDia[dia]!.contains(zona)) ? -120 : 0;
+      var ajusteGeo = 0;
+      if (temCoordenadas(item)) {
+        final coordsDia = roteiro.itens
+            .where((existente) =>
+                existente.diaPrevisto == dia && temCoordenadas(existente))
+            .toList(growable: false);
+        if (coordsDia.isNotEmpty) {
+          var minKm = double.infinity;
+          for (final outro in coordsDia) {
+            final d = distanciaKm(
+              item.latitude,
+              item.longitude,
+              outro.latitude,
+              outro.longitude,
+            );
+            if (d < minKm) minKm = d;
+          }
+          ajusteGeo = minKm < 2.0 ? -150 : (minKm * 15).round().clamp(0, 600);
+        }
+      }
+      final cargaBalanceada = cargaPorDia[dia]! + itensPorDia[dia]! * 45;
+      return preferenciaDia * 100000 +
+          frequencia * 5000 +
+          cargaBalanceada +
+          bonusZona +
+          ajusteGeo +
+          dia;
+    }
+
     var foraDaCapacidade = 0;
     var adicionadosPrioritarios = 0;
     var adicionadosComplementares = 0;
+
     for (final item in prioritarios) {
-      final diaEscolhido = escolherDia(item, exigirEspaco: false);
-      final dia = diaEscolhido ?? item.diaPrevisto.clamp(1, totalDias).toInt();
+      final permitidos = diasPermitidos(item);
+      if (permitidos.isEmpty) {
+        foraDaCapacidade++;
+        continue;
+      }
       final duracaoItem = duracao(item);
       final diaInteiro = item.horarioInicio == 'Dia inteiro';
+      final ehHospedagem = !consomeTempoDiurno(item);
+      final ehGastro = item.categoria == CategoriaItem.gastronomia;
+
+      if (ehGastro) {
+        final ordenados = [...permitidos]
+          ..sort((a, b) => pontuacaoDia(item, a).compareTo(pontuacaoDia(item, b)));
+        int? diaEscolhido;
+        ({int inicio, bool jantar, bool contaCarga})? slot;
+        for (final dia in ordenados) {
+          slot = slotGastronomiaNoDia(item, dia, duracaoItem, exigirEspaco: true);
+          if (slot != null) {
+            diaEscolhido = dia;
+            break;
+          }
+        }
+        if (diaEscolhido == null) {
+          for (final dia in ordenados) {
+            slot = slotGastronomiaNoDia(
+              item,
+              dia,
+              duracaoItem,
+              exigirEspaco: false,
+            );
+            if (slot != null) {
+              diaEscolhido = dia;
+              break;
+            }
+          }
+        }
+        if (diaEscolhido == null || slot == null) {
+          foraDaCapacidade++;
+          continue;
+        }
+        roteiro.itens.add(
+          item.copyWith(
+            roteiroId: roteiroId,
+            diaPrevisto: diaEscolhido,
+            horarioInicio: formatarHora(slot.inicio),
+          ),
+        );
+        if (slot.jantar) {
+          jantarPorDia[diaEscolhido] = true;
+        } else {
+          almocoPorDia[diaEscolhido] = true;
+        }
+        registrarOcupacao(
+          diaEscolhido,
+          slot.inicio,
+          duracaoItem,
+          contarCargaDiurna: slot.contaCarga,
+        );
+        itensPorDia[diaEscolhido] = itensPorDia[diaEscolhido]! + 1;
+        final contagem = categoriasPorDia[diaEscolhido]!;
+        contagem[item.categoria] = (contagem[item.categoria] ?? 0) + 1;
+        final zona = zonaDoItem(item);
+        if (zona.isNotEmpty) zonasPorDia[diaEscolhido]!.add(zona);
+        adicionadosPrioritarios++;
+        continue;
+      }
+
+      if (ehHospedagem) {
+        final ordenados = [...permitidos]
+          ..sort((a, b) => pontuacaoDia(item, a).compareTo(pontuacaoDia(item, b)));
+        final diaEscolhido = ordenados.first;
+        roteiro.itens.add(
+          item.copyWith(roteiroId: roteiroId, diaPrevisto: diaEscolhido),
+        );
+        final contagem = categoriasPorDia[diaEscolhido]!;
+        contagem[item.categoria] = (contagem[item.categoria] ?? 0) + 1;
+        final zona = zonaDoItem(item);
+        if (zona.isNotEmpty) zonasPorDia[diaEscolhido]!.add(zona);
+        adicionadosPrioritarios++;
+        continue;
+      }
+
+      final ordenados = [...permitidos]
+        ..sort((a, b) => pontuacaoDia(item, a).compareTo(pontuacaoDia(item, b)));
+      int? diaEscolhido;
+      int? horarioEscolhido;
       final inicioFixo = horarioFixo(item);
-      final horarioInformado = diaInteiro
-          ? 540
-          : inicioFixo != null
-          ? inicioFixo
-          : encontrarHorarioLivre(dia, duracaoItem);
-      final foraDaJanela = diaEscolhido == null;
-      final excedeCarga =
-          cargaPorDia[dia]! + duracaoItem > minutosDisponiveisPorDia;
-      final sobrepoe =
-          horarioInformado != null &&
-          conflita(dia, horarioInformado, horarioInformado + duracaoItem);
-      if (foraDaJanela || excedeCarga || horarioInformado == null || sobrepoe) {
+
+      for (final dia in ordenados) {
+        if (cargaPorDia[dia]! + duracaoItem > minutosDisponiveisPorDia) {
+          continue;
+        }
+        final horario = diaInteiro
+            ? 540
+            : inicioFixo ?? encontrarHorarioLivre(dia, duracaoItem);
+        if (horario != null && !conflita(dia, horario, horario + duracaoItem)) {
+          diaEscolhido = dia;
+          horarioEscolhido = horario;
+          break;
+        }
+      }
+
+      if (diaEscolhido == null) {
+        diaEscolhido = ordenados.first;
+        horarioEscolhido = diaInteiro
+            ? 540
+            : inicioFixo ?? encontrarHorarioLivre(diaEscolhido, duracaoItem);
         foraDaCapacidade++;
       }
+
       roteiro.itens.add(
         item.copyWith(
           roteiroId: roteiroId,
-          diaPrevisto: dia,
+          diaPrevisto: diaEscolhido,
           horarioInicio: diaInteiro
               ? 'Dia inteiro'
-              : horarioInformado == null
+              : horarioEscolhido == null
               ? item.horarioInicio
-              : formatarHora(horarioInformado),
+              : formatarHora(horarioEscolhido),
         ),
       );
-      final contagem = categoriasPorDia[dia]!;
+      itensPorDia[diaEscolhido] = itensPorDia[diaEscolhido]! + 1;
+      final contagem = categoriasPorDia[diaEscolhido]!;
       contagem[item.categoria] = (contagem[item.categoria] ?? 0) + 1;
-      if (horarioInformado != null) {
-        registrarOcupacao(dia, horarioInformado, duracaoItem);
+      final zona = zonaDoItem(item);
+      if (zona.isNotEmpty) zonasPorDia[diaEscolhido]!.add(zona);
+      if (horarioEscolhido != null) {
+        registrarOcupacao(
+          diaEscolhido,
+          horarioEscolhido,
+          duracaoItem,
+          contarCargaDiurna: true,
+        );
       }
       adicionadosPrioritarios++;
     }
-    // Among equally feasible complementary items, prefer the category that is
-    // currently least represented on the candidate day. This spreads a day's
-    // plan across food, attractions, transport, shopping and lodging without
-    // weakening fixed-date or validity-window constraints.
+
     final pendentes = [...complementares];
     while (pendentes.isNotEmpty) {
-      ({ItemRoteiro item, int dia, int inicio, int duracao, int score})? melhor;
+      ({
+        ItemRoteiro item,
+        int dia,
+        int? inicio,
+        int duracao,
+        int score,
+        bool ehGastro,
+        bool jantar,
+        bool contaCarga,
+      })?
+      melhor;
+
       for (var indice = 0; indice < pendentes.length; indice++) {
         final item = pendentes[indice];
         final duracaoItem = duracao(item);
         final diaInteiro = item.horarioInicio == 'Dia inteiro';
+        final ehHospedagem = !consomeTempoDiurno(item);
+        final ehGastro = item.categoria == CategoriaItem.gastronomia;
         final inicioFixo = horarioFixo(item);
+
         for (final dia in diasPermitidos(item)) {
+          if (ehHospedagem) {
+            final score = pontuacaoDia(item, dia) * 10 + indice;
+            if (melhor == null || score < melhor.score) {
+              melhor = (
+                item: item,
+                dia: dia,
+                inicio: null,
+                duracao: duracaoItem,
+                score: score,
+                ehGastro: false,
+                jantar: false,
+                contaCarga: false,
+              );
+            }
+            continue;
+          }
+
+          if (ehGastro) {
+            final slot = slotGastronomiaNoDia(
+              item,
+              dia,
+              duracaoItem,
+              exigirEspaco: true,
+            );
+            if (slot == null) continue;
+            final score = pontuacaoDia(item, dia) * 10 + indice;
+            if (melhor == null || score < melhor.score) {
+              melhor = (
+                item: item,
+                dia: dia,
+                inicio: slot.inicio,
+                duracao: duracaoItem,
+                score: score,
+                ehGastro: true,
+                jantar: slot.jantar,
+                contaCarga: slot.contaCarga,
+              );
+            }
+            continue;
+          }
+
           if (cargaPorDia[dia]! + duracaoItem > minutosDisponiveisPorDia) {
             continue;
           }
@@ -1179,13 +1755,7 @@ class StaAppState extends ChangeNotifier {
           if (inicio == null || conflita(dia, inicio, inicio + duracaoItem)) {
             continue;
           }
-          final frequencia = categoriasPorDia[dia]![item.categoria] ?? 0;
-          final preferenciaDia = dia == item.diaPrevisto ? 0 : 1;
-          final score =
-              frequencia * 100000 +
-              preferenciaDia * 10000 +
-              cargaPorDia[dia]! * 10 +
-              indice;
+          final score = pontuacaoDia(item, dia) * 10 + indice;
           if (melhor == null || score < melhor.score) {
             melhor = (
               item: item,
@@ -1193,33 +1763,127 @@ class StaAppState extends ChangeNotifier {
               inicio: inicio,
               duracao: duracaoItem,
               score: score,
+              ehGastro: false,
+              jantar: false,
+              contaCarga: true,
             );
           }
         }
       }
+
       if (melhor == null) {
         foraDaCapacidade += pendentes.length;
         break;
       }
+
       final item = melhor.item;
       final diaInteiro = item.horarioInicio == 'Dia inteiro';
       roteiro.itens.add(
         item.copyWith(
           roteiroId: roteiroId,
           diaPrevisto: melhor.dia,
-          horarioInicio: diaInteiro
+          horarioInicio: melhor.inicio == null
+              ? item.horarioInicio
+              : diaInteiro
               ? 'Dia inteiro'
-              : formatarHora(melhor.inicio),
+              : formatarHora(melhor.inicio!),
         ),
       );
-      registrarOcupacao(melhor.dia, melhor.inicio, melhor.duracao);
+      if (melhor.inicio != null) {
+        registrarOcupacao(
+          melhor.dia,
+          melhor.inicio!,
+          melhor.duracao,
+          contarCargaDiurna: melhor.contaCarga,
+        );
+      }
+      if (melhor.ehGastro) {
+        if (melhor.jantar) {
+          jantarPorDia[melhor.dia] = true;
+        } else {
+          almocoPorDia[melhor.dia] = true;
+        }
+      }
+      if (consomeTempoDiurno(item)) {
+        itensPorDia[melhor.dia] = itensPorDia[melhor.dia]! + 1;
+      }
       final contagem = categoriasPorDia[melhor.dia]!;
       contagem[item.categoria] = (contagem[item.categoria] ?? 0) + 1;
+      final zona = zonaDoItem(item);
+      if (zona.isNotEmpty) zonasPorDia[melhor.dia]!.add(zona);
       pendentes.remove(item);
       adicionadosComplementares++;
     }
 
-    if (adicionadosPrioritarios + adicionadosComplementares > 0) {
+    // Otimização geográfica intra-dia: ordena paradas flexíveis por proximidade
+    // usando as coordenadas salvas e preserva os slots de horário originais.
+    var reordenouGeo = false;
+    for (var dia = 1; dia <= totalDias; dia++) {
+      final indicesFlexiveis = <int>[];
+      for (var i = 0; i < roteiro.itens.length; i++) {
+        final it = roteiro.itens[i];
+        if (it.diaPrevisto != dia) continue;
+        if (!consomeTempoDiurno(it)) continue;
+        if (it.horarioInicio == 'Dia inteiro') continue;
+        if (it.tipoAgendamento == TipoAgendamentoItem.dataFixa) continue;
+        if (it.categoria == CategoriaItem.gastronomia) continue;
+        indicesFlexiveis.add(i);
+      }
+      final comCoords = indicesFlexiveis
+          .where((idx) => temCoordenadas(roteiro.itens[idx]))
+          .toList(growable: false);
+      if (comCoords.length < 2) continue;
+
+      final ordenadosPorHora = [...indicesFlexiveis]
+        ..sort(
+          (a, b) => roteiro.itens[a].horarioInicio.compareTo(
+            roteiro.itens[b].horarioInicio,
+          ),
+        );
+      final horariosOriginais = [
+        for (final idx in ordenadosPorHora) roteiro.itens[idx].horarioInicio,
+      ];
+
+      final restantes = [...ordenadosPorHora];
+      final rotaIndices = <int>[restantes.removeAt(0)];
+      while (restantes.isNotEmpty) {
+        final ultimo = roteiro.itens[rotaIndices.last];
+        if (!temCoordenadas(ultimo)) {
+          rotaIndices.add(restantes.removeAt(0));
+          continue;
+        }
+        var melhorPos = 0;
+        var melhorDist = double.infinity;
+        for (var p = 0; p < restantes.length; p++) {
+          final cand = roteiro.itens[restantes[p]];
+          if (!temCoordenadas(cand)) continue;
+          final d = distanciaKm(
+            ultimo.latitude,
+            ultimo.longitude,
+            cand.latitude,
+            cand.longitude,
+          );
+          if (d < melhorDist) {
+            melhorDist = d;
+            melhorPos = p;
+          }
+        }
+        rotaIndices.add(restantes.removeAt(melhorPos));
+      }
+
+      for (var k = 0; k < rotaIndices.length; k++) {
+        final idx = rotaIndices[k];
+        final novoHorario = horariosOriginais[k];
+        if (roteiro.itens[idx].horarioInicio != novoHorario) {
+          roteiro.itens[idx] = roteiro.itens[idx].copyWith(
+            horarioInicio: novoHorario,
+          );
+          reordenouGeo = true;
+        }
+      }
+    }
+
+    if (adicionadosPrioritarios + adicionadosComplementares > 0 || reordenouGeo) {
       _salvarEstadoPersistido();
       notifyListeners();
     }
@@ -1230,21 +1894,51 @@ class StaAppState extends ChangeNotifier {
     );
   }
 
+  static const Map<String, List<String>> _equivalenciasDestino = {
+    'japao': ['japan', 'toquio', 'tokyo', 'quioto', 'kyoto', 'osaka', 'osaca', 'nara', 'hiroshima', 'sapporo', 'hokkaido', 'fukuoka', 'okinawa', 'yokohama', 'shinjuku', 'shibuya', 'ginza', 'asakusa', 'akasaka', 'harajuku'],
+    'toquio': ['tokyo', 'shinjuku', 'shibuya', 'ginza', 'asakusa', 'akasaka', 'harajuku', 'ueno', 'akihabara', 'roppongi', 'odaiba', 'tsukiji'],
+    'quioto': ['kyoto', 'arashiyama', 'gion', 'fushimi'],
+    'portugal': ['lisboa', 'lisbon', 'porto', 'sintra', 'algarve', 'faro', 'coimbra'],
+    'espanha': ['spain', 'madri', 'madrid', 'barcelona', 'sevilha', 'sevilla', 'granada', 'valencia'],
+    'italia': ['italy', 'roma', 'rome', 'milao', 'milano', 'milan', 'veneza', 'venezia', 'venice', 'florenca', 'firenze', 'napoles'],
+    'franca': ['france', 'paris', 'nice', 'lyon', 'marselha'],
+    'reino unido': ['uk', 'inglaterra', 'england', 'londres', 'london', 'edimburgo', 'escocia'],
+    'estados unidos': ['eua', 'usa', 'united states', 'nova york', 'new york', 'manhattan', 'miami', 'orlando', 'los angeles', 'california', 'las vegas'],
+    'nova york': ['new york', 'manhattan', 'brooklyn', 'nyc'],
+    'alemanha': ['germany', 'berlim', 'berlin', 'munique', 'munich', 'frankfurt'],
+    'argentina': ['buenos aires', 'bariloche', 'mendoza', 'ushuaia'],
+    'chile': ['santiago', 'atacama', 'patagonia', 'valparaiso'],
+  };
+
   bool _itemCompativelComDestino(ItemRoteiro item, String destino) {
     final localidades = <String>[
       item.endereco,
       item.bairroOuRegiao,
       item.localNome,
       item.nome,
-    ].where((texto) => texto.trim().isNotEmpty).map(_normalizarBusca);
+      item.subtitulo,
+      item.comentario,
+      ...item.tags,
+    ].where((texto) => texto.trim().isNotEmpty).map(_normalizarBusca).toList(growable: false);
     final destinoParts = destino
         .split(RegExp(r'[,;/|]'))
         .map(_normalizarBusca)
         .where((parte) => parte.length >= 2)
         .toList(growable: false);
     if (destinoParts.isEmpty) return false;
+
+    final termosExpandidos = <String>{...destinoParts};
+    for (final parte in destinoParts) {
+      final aliases = _equivalenciasDestino[parte];
+      if (aliases != null) termosExpandidos.addAll(aliases);
+      for (final entry in _equivalenciasDestino.entries) {
+        if (entry.value.contains(parte)) {
+          termosExpandidos.add(entry.key);
+        }
+      }
+    }
     return localidades.any(
-      (local) => destinoParts.any((parte) => local.contains(parte)),
+      (local) => termosExpandidos.any((termo) => local.contains(termo)),
     );
   }
 
@@ -1287,6 +1981,45 @@ class StaAppState extends ChangeNotifier {
         novaData.month,
         novaData.day,
       );
+    }
+    _salvarEstadoPersistido();
+    notifyListeners();
+  }
+
+  void definirDiasRoteiro(String roteiroId, int novosDias) {
+    final roteiro = _roteiros.where((r) => r.id == roteiroId).firstOrNull;
+    if (roteiro == null) return;
+    final diasAjustados = novosDias.clamp(1, 365).toInt();
+    if (roteiro.dias == diasAjustados) return;
+
+    roteiro.atualizarDias(diasAjustados);
+    final dataInicio = dataInicioDoRoteiro(roteiroId);
+    for (var i = 0; i < roteiro.itens.length; i++) {
+      final item = roteiro.itens[i];
+      if (item.tipoAgendamento == TipoAgendamentoItem.dataFixa &&
+          item.dataFixa != null &&
+          dataInicio != null) {
+        final inicio = DateTime(
+          dataInicio.year,
+          dataInicio.month,
+          dataInicio.day,
+        );
+        final dataItem = DateTime(
+          item.dataFixa!.year,
+          item.dataFixa!.month,
+          item.dataFixa!.day,
+        );
+        final diaDaData = dataItem.difference(inicio).inDays + 1;
+        if (diaDaData >= 1 &&
+            diaDaData <= diasAjustados &&
+            item.diaPrevisto != diaDaData) {
+          roteiro.itens[i] = item.copyWith(diaPrevisto: diaDaData);
+        }
+      } else if (item.diaPrevisto > diasAjustados || item.diaPrevisto < 1) {
+        roteiro.itens[i] = item.copyWith(
+          diaPrevisto: item.diaPrevisto.clamp(1, diasAjustados).toInt(),
+        );
+      }
     }
     _salvarEstadoPersistido();
     notifyListeners();
@@ -1490,6 +2223,7 @@ class StaAppState extends ChangeNotifier {
 
   void removerSugestaoGlobal(String itemId) {
     _sugestoesGlobais.removeWhere((i) => i.id == itemId);
+    unawaited(ImagemReconhecimentoService.instance.remover(itemId));
     _salvarEstadoPersistido();
     notifyListeners();
   }
@@ -1520,6 +2254,7 @@ class StaAppState extends ChangeNotifier {
 
   void excluirDefinitivamenteDoStandBy(String itemId) {
     _standByCapturas.removeWhere((i) => i.id == itemId);
+    unawaited(ImagemReconhecimentoService.instance.remover(itemId));
     _salvarEstadoPersistido();
     notifyListeners();
   }
@@ -1542,6 +2277,29 @@ class StaAppState extends ChangeNotifier {
 
     roteiros.removeWhere((r) => idsRoteiros.contains(r.id));
 
+    final idsEmRoteirosRestantes = <String>{
+      for (final r in roteiros)
+        for (final item in r.itens) item.id,
+    };
+
+    for (final roteiro in removidos) {
+      _datasInicioPorRoteiro.remove(roteiro.id);
+      unawaited(ImagemReconhecimentoService.instance.remover('capa_${roteiro.id}'));
+      for (final item in roteiro.itens) {
+        if (idsEmRoteirosRestantes.contains(item.id) ||
+            _standByCapturas.any((salvo) => salvo.id == item.id)) {
+          continue;
+        }
+        final idxSugestao = _sugestoesGlobais.indexWhere((s) => s.id == item.id);
+        final preservado = item.copyWith(roteiroId: '');
+        if (idxSugestao >= 0) {
+          _sugestoesGlobais[idxSugestao] = preservado;
+        } else {
+          _sugestoesGlobais.add(preservado);
+        }
+      }
+    }
+
     if (roteiros.isNotEmpty && !roteiros.any((r) => r.isFavorito)) {
       roteiros.first.isFavorito = true;
     }
@@ -1559,6 +2317,20 @@ class StaAppState extends ChangeNotifier {
       if (roteiro.itens.length != antes) {
         alterou = true;
       }
+    }
+
+    final antesSugestoes = _sugestoesGlobais.length;
+    _sugestoesGlobais.removeWhere((item) => idsItens.contains(item.id));
+    if (_sugestoesGlobais.length != antesSugestoes) alterou = true;
+
+    final antesStandBy = _standByCapturas.length;
+    _standByCapturas.removeWhere((item) => idsItens.contains(item.id));
+    if (_standByCapturas.length != antesStandBy) alterou = true;
+
+    for (final id in idsItens) {
+      _itensNovosDaIa.remove(id);
+      _idsItensExcluidos.add(id);
+      unawaited(ImagemReconhecimentoService.instance.remover(id));
     }
 
     if (alterou) {

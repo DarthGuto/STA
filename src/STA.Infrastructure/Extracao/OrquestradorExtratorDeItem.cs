@@ -43,13 +43,30 @@ public sealed class OrquestradorExtratorDeItem : IExtratorComMetricas
         string mimeType,
         CancellationToken ct = default)
     {
-        var bench = await ExtrairComMetricasAsync(imagem, mimeType, ct);
+        var bench = await ExtrairComMetricasAsync(imagem, mimeType, null, ct);
         return bench.Resultado;
     }
+
+    public async Task<Result<IReadOnlyList<ItemExtraido>>> ExtrairAsync(
+        byte[] imagem,
+        string mimeType,
+        string? textoOcr,
+        CancellationToken ct = default)
+    {
+        var bench = await ExtrairComMetricasAsync(imagem, mimeType, textoOcr, ct);
+        return bench.Resultado;
+    }
+
+    public Task<ResultadoExtracaoBenchmark> ExtrairComMetricasAsync(
+        byte[] imagem,
+        string mimeType,
+        CancellationToken ct = default) =>
+        ExtrairComMetricasAsync(imagem, mimeType, null, ct);
 
     public async Task<ResultadoExtracaoBenchmark> ExtrairComMetricasAsync(
         byte[] imagem,
         string mimeType,
+        string? textoOcr,
         CancellationToken ct = default)
     {
         _ultimasTentativas.Clear();
@@ -75,7 +92,7 @@ public sealed class OrquestradorExtratorDeItem : IExtratorComMetricas
                 try
                 {
                     var extratorModelo = fonte.CriarExtratorParaModelo(modelo);
-                    bench = await extratorModelo.ExtrairComMetricasAsync(imagem, mimeType, ct);
+                    bench = await extratorModelo.ExtrairComMetricasAsync(imagem, mimeType, textoOcr, ct);
                 }
                 finally
                 {

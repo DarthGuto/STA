@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/configuracao_provedor_ia_service.dart';
+import 'package:frontend/services/debug_ia_telemetry_service.dart';
+import 'package:frontend/services/imagem_otimizacao_service.dart';
 import 'package:frontend/services/sta_api_config.dart';
 import 'package:frontend/state/app_state.dart';
 import 'package:http/http.dart' as http;
@@ -29,6 +32,9 @@ class ResultadoAnaliseCaptura {
   final String? motivoRevisao;
   final String completudeDados;
   final String? itemSalvoId;
+  final double? latitude;
+  final double? longitude;
+  final List<String> sugestoesEndereco;
 
   const ResultadoAnaliseCaptura({
     required this.nome,
@@ -49,6 +55,9 @@ class ResultadoAnaliseCaptura {
     this.motivoRevisao,
     this.completudeDados = 'NaoAvaliado',
     this.itemSalvoId,
+    this.latitude,
+    this.longitude,
+    this.sugestoesEndereco = const [],
   });
 }
 
@@ -187,25 +196,106 @@ class CapturaIaService {
       var falhas = 0;
       for (var indice = 0; indice < imagens.length; indice++) {
         final imagem = imagens[indice];
+        _ResultadoByok? analiseByok;
         ResultadoAnaliseCaptura resultado;
         try {
-          resultado = await _analisarDiretoNoProvedor(
+          var tentativa = await _analisarDiretoNoProvedor(
             imagem: imagem,
             config: configuracaoPessoal,
             chave: chavePessoal!,
             perfil: perfil,
             moeda: moeda,
+            maxLado: 768,
           );
+          if (tentativa.resultado.requerRevisao) {
+            try {
+              final retentativa = await _analisarDiretoNoProvedor(
+                imagem: imagem,
+                config: configuracaoPessoal,
+                chave: chavePessoal,
+                perfil: perfil,
+                moeda: moeda,
+                maxLado: 1280,
+                ehAutoRetry: true,
+              );
+              if (!retentativa.resultado.requerRevisao) {
+                tentativa = retentativa;
+              }
+            } catch (_) {}
+          }
+          analiseByok = tentativa;
+          resultado = tentativa.resultado;
         } catch (_) {
-          falhas++;
-          resultado = _fallbackLocal(
-            nomeArquivo: imagem.nomeArquivo,
-            roteiroId: roteiroId,
-            perfil: perfil,
-            moeda: moeda,
-            resumoPerfil:
-                '${perfil.label} · análise direta pelo provedor pessoal',
-            aviso: 'Não foi possível analisar esta imagem no provedor escolhido. Verifique a chave, o modelo e a conexão.',
+          // 1 auto-retry silencioso com resolução ampliada antes de sinalizar erro.
+          try {
+            final tentativa = await _analisarDiretoNoProvedor(
+              imagem: imagem,
+              config: configuracaoPessoal,
+              chave: chavePessoal!,
+              perfil: perfil,
+              moeda: moeda,
+              maxLado: 1280,
+              ehAutoRetry: true,
+            );
+            analiseByok = tentativa;
+            resultado = tentativa.resultado;
+          } catch (_) {
+            falhas++;
+            resultado = _fallbackLocal(
+              nomeArquivo: imagem.nomeArquivo,
+              roteiroId: roteiroId,
+              perfil: perfil,
+              moeda: moeda,
+              resumoPerfil:
+                  '${perfil.label} · análise direta pelo provedor pessoal',
+              aviso: 'Não foi possível analisar esta imagem no provedor escolhido. Verifique a chave, o modelo e a conexão.',
+            );
+          }
+        }
+        final batchCoords = resultados
+            .where((r) => r.latitude != null && r.longitude != null)
+            .map((r) => (lat: r.latitude!, lng: r.longitude!))
+            .toList(growable: false);
+        final mapKitRes = await _enriquecerResultadoComMapKit(
+          resultado,
+          roteiroId: roteiroId,
+          diaPrevisto: diaPrevisto,
+          ocrTexto: analiseByok?.ocrTexto,
+          batchCoords: batchCoords,
+        );
+        resultado = mapKitRes.resultado;
+        if (analiseByok != null) {
+          final b = analiseByok;
+          unawaited(
+            DebugIaTelemetryService.instance.registrar(
+              fluxo: 'captura',
+              pipeline: b.pipeline,
+              chavePessoalPresente: true,
+              nomeArquivo: imagem.nomeArquivo,
+              bytesOriginais: b.bytesOriginais,
+              bytesOtimizados: b.bytesOtimizados,
+              maxLado: b.maxLado,
+              ocrTexto: b.ocrTexto,
+              ocrStatus: b.ocrStatus,
+              ocrDuracaoMs: b.ocrDuracaoMs,
+              ocrErro: b.ocrErro,
+              iaStatus: 'ok',
+              usouAutoRetry: b.ehAutoRetry,
+              duracaoMs: b.duracaoMs,
+              respostaBrutaIa: b.respostaBrutaIa,
+              resultadoParseado: {
+                'nome': resultado.nome,
+                'categoria': resultado.categoria.name,
+                'enderecoAntesMapKit': b.resultado.endereco,
+                'enderecoFinal': resultado.endereco,
+                'bairroOuRegiao': resultado.bairroOuRegiao,
+                'precoEstimado': resultado.precoEstimado,
+                'moeda': resultado.moeda,
+                'requerRevisao': resultado.requerRevisao,
+                'motivoRevisao': resultado.motivoRevisao,
+              },
+              mapKit: mapKitRes.telemetria,
+            ),
           );
         }
         resultados.add(resultado);
@@ -241,6 +331,11 @@ class CapturaIaService {
     if (tokenEfetivo == null || tokenEfetivo.isEmpty) {
       const msgAuth =
           'Sua sessão expirou. Entre novamente para enviar as imagens.';
+      _registrarFalhaLoteStage(
+        imagens: imagens,
+        iaStatus: 'erro_sessao',
+        erro: msgAuth,
+      );
       return _resultadosFallbackLote(
         imagens: imagens,
         roteiroId: roteiroId,
@@ -257,20 +352,55 @@ class CapturaIaService {
       ..fields['moedaPreferida'] = moeda.codigo
       ..headers.addAll(_headersAuth(tokenEfetivo));
 
-    for (final imagem in imagens) {
+    final textosOcr = <String, String>{};
+    final metricasEnvio = <int, ({
+      int bytesOriginais,
+      int bytesOtimizados,
+      String? ocrTexto,
+      String ocrStatus,
+      int? ocrDuracaoMs,
+      String? ocrErro,
+    })>{};
+    final swLote = Stopwatch()..start();
+    for (var i = 0; i < imagens.length; i++) {
+      final imagem = imagens[i];
       final nomeLimpo = imagem.nomeArquivo.trim().isEmpty
           ? 'captura.jpg'
           : imagem.nomeArquivo.trim();
-      final mimeLimpo = _resolverMimeType(nomeLimpo, imagem.mimeType);
+      final bytesOriginais = Uint8List.fromList(
+        await imagem.abrirConteudo().fold<List<int>>(
+          <int>[],
+          (acumulado, bloco) => acumulado..addAll(bloco),
+        ),
+      );
+      final preparada = await ImagemOtimizacaoService.instance.prepararParaIa(
+        bytesOriginais,
+        maxLado: 768,
+      );
+      metricasEnvio[i] = (
+        bytesOriginais: bytesOriginais.lengthInBytes,
+        bytesOtimizados: preparada.bytes.lengthInBytes,
+        ocrTexto: preparada.textoOcr,
+        ocrStatus: preparada.ocrStatus,
+        ocrDuracaoMs: preparada.ocrDuracaoMs,
+        ocrErro: preparada.ocrErro,
+      );
+      if (preparada.textoOcr != null) {
+        textosOcr['$i'] = preparada.textoOcr!;
+      }
+      final mimeLimpo =
+          preparada.mimeType ?? _resolverMimeType(nomeLimpo, imagem.mimeType);
       request.files.add(
-        http.MultipartFile(
+        http.MultipartFile.fromBytes(
           'arquivos',
-          imagem.abrirConteudo(),
-          imagem.tamanhoBytes,
+          preparada.bytes,
           filename: nomeLimpo,
           contentType: _parseMediaType(mimeLimpo),
         ),
       );
+    }
+    if (textosOcr.isNotEmpty) {
+      request.fields['textosOcr'] = jsonEncode(textosOcr);
     }
 
     try {
@@ -280,6 +410,13 @@ class CapturaIaService {
       if (streamed.statusCode == 401 || streamed.statusCode == 403) {
         final aviso =
             'STA.Api exigiu autenticação (HTTP ${streamed.statusCode}) em /api/extracao/prints.';
+        _registrarFalhaLoteStage(
+          imagens: imagens,
+          metricasEnvio: metricasEnvio,
+          iaStatus: 'erro_http_${streamed.statusCode}',
+          duracaoMs: swLote.elapsedMilliseconds,
+          erro: aviso,
+        );
         return _resultadosFallbackLote(
           imagens: imagens,
           roteiroId: roteiroId,
@@ -293,6 +430,14 @@ class CapturaIaService {
       if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
         final aviso =
             'STA.Api retornou HTTP ${streamed.statusCode} ao enviar o lote.';
+        _registrarFalhaLoteStage(
+          imagens: imagens,
+          metricasEnvio: metricasEnvio,
+          iaStatus: 'erro_http_${streamed.statusCode}',
+          duracaoMs: swLote.elapsedMilliseconds,
+          respostaBrutaIa: body,
+          erro: aviso,
+        );
         return _resultadosFallbackLote(
           imagens: imagens,
           roteiroId: roteiroId,
@@ -305,25 +450,43 @@ class CapturaIaService {
 
       final decoded = jsonDecode(body);
       if (decoded is! Map<String, dynamic>) {
+        const aviso = 'Resposta inesperada da STA.Api ao enfileirar o lote.';
+        _registrarFalhaLoteStage(
+          imagens: imagens,
+          metricasEnvio: metricasEnvio,
+          iaStatus: 'erro_resposta_invalida',
+          duracaoMs: swLote.elapsedMilliseconds,
+          respostaBrutaIa: body,
+          erro: aviso,
+        );
         return _resultadosFallbackLote(
           imagens: imagens,
           roteiroId: roteiroId,
           perfil: perfil,
           moeda: moeda,
           diaPrevisto: diaPrevisto,
-          aviso: 'Resposta inesperada da STA.Api ao enfileirar o lote.',
+          aviso: aviso,
         );
       }
 
       final loteId = (_campo(decoded, 'loteId'))?.toString();
       if (loteId == null || loteId.isEmpty) {
+        const aviso = 'STA.Api não retornou loteId após o envio.';
+        _registrarFalhaLoteStage(
+          imagens: imagens,
+          metricasEnvio: metricasEnvio,
+          iaStatus: 'erro_sem_lote_id',
+          duracaoMs: swLote.elapsedMilliseconds,
+          respostaBrutaIa: body,
+          erro: aviso,
+        );
         return _resultadosFallbackLote(
           imagens: imagens,
           roteiroId: roteiroId,
           perfil: perfil,
           moeda: moeda,
           diaPrevisto: diaPrevisto,
-          aviso: 'STA.Api não retornou loteId após o envio.',
+          aviso: aviso,
         );
       }
 
@@ -420,7 +583,7 @@ class CapturaIaService {
                   }
                 }
 
-                final resultado = detalhe == null
+                final resultadoBruto = detalhe == null
                     ? _fallbackLocal(
                         nomeArquivo: imagens[indice].nomeArquivo,
                         roteiroId: roteiroId,
@@ -440,6 +603,63 @@ class CapturaIaService {
                         diaPrevisto: diaPrevisto,
                         avisoPolitica: avisoPolitica,
                       );
+                final batchCoords = resultadosPorIndice.values
+                    .where((r) => r.latitude != null && r.longitude != null)
+                    .map((r) => (lat: r.latitude!, lng: r.longitude!))
+                    .toList(growable: false);
+                final mapKitRes = await _enriquecerResultadoComMapKit(
+                  resultadoBruto,
+                  roteiroId: roteiroId,
+                  diaPrevisto: diaPrevisto,
+                  ocrTexto: metricasEnvio[indice]?.ocrTexto,
+                  batchCoords: batchCoords,
+                );
+                final resultado = mapKitRes.resultado;
+                final statusJobRaw = (_campo(detalhe ?? const {}, 'status') ?? '')
+                    .toString()
+                    .trim()
+                    .toLowerCase();
+                final iaStatus = detalhe == null
+                    ? 'erro_detalhe_job'
+                    : statusJobRaw == 'falha'
+                    ? 'job_falha'
+                    : !resultadoBruto.veioDaApi
+                    ? 'sem_itens'
+                    : 'ok';
+                final metrica = metricasEnvio[indice];
+                unawaited(
+                  DebugIaTelemetryService.instance.registrar(
+                    fluxo: 'captura',
+                    pipeline: 'STA.Api:/api/extracao/prints',
+                    chavePessoalPresente: false,
+                    nomeArquivo: imagens[indice].nomeArquivo,
+                    bytesOriginais: metrica?.bytesOriginais,
+                    bytesOtimizados: metrica?.bytesOtimizados,
+                    maxLado: 768,
+                    ocrTexto: metrica?.ocrTexto,
+                    ocrStatus: metrica?.ocrStatus,
+                    ocrDuracaoMs: metrica?.ocrDuracaoMs,
+                    ocrErro: metrica?.ocrErro,
+                    iaStatus: iaStatus,
+                    usouAutoRetry: false,
+                    duracaoMs: resultado.tempoMs ?? swLote.elapsedMilliseconds,
+                    respostaBrutaIa: detalhe == null ? null : jsonEncode(detalhe),
+                    resultadoParseado: {
+                      'nome': resultado.nome,
+                      'categoria': resultado.categoria.name,
+                      'enderecoAntesMapKit': resultadoBruto.endereco,
+                      'enderecoFinal': resultado.endereco,
+                      'bairroOuRegiao': resultado.bairroOuRegiao,
+                      'precoEstimado': resultado.precoEstimado,
+                      'moeda': resultado.moeda,
+                      'modeloEfetivo': resultado.modeloEfetivo,
+                      'requerRevisao': resultado.requerRevisao,
+                      'motivoRevisao': resultado.motivoRevisao,
+                    },
+                    mapKit: mapKitRes.telemetria,
+                    erro: iaStatus == 'ok' ? null : resultado.aviso,
+                  ),
+                );
                 emitirResultado(indice, resultado);
               }),
             );
@@ -488,6 +708,13 @@ class CapturaIaService {
       ];
     } on TimeoutException {
       const aviso = 'O envio do lote demorou demais. Tente novamente.';
+      _registrarFalhaLoteStage(
+        imagens: imagens,
+        metricasEnvio: metricasEnvio,
+        iaStatus: 'erro_timeout',
+        duracaoMs: swLote.elapsedMilliseconds,
+        erro: aviso,
+      );
       return _resultadosFallbackLote(
         imagens: imagens,
         roteiroId: roteiroId,
@@ -496,9 +723,16 @@ class CapturaIaService {
         diaPrevisto: diaPrevisto,
         aviso: avisoPolitica == null ? aviso : '$aviso $avisoPolitica',
       );
-    } catch (_) {
+    } catch (erro) {
       const aviso =
           'STA.Api não alcançável neste momento; o lote não foi confirmado.';
+      _registrarFalhaLoteStage(
+        imagens: imagens,
+        metricasEnvio: metricasEnvio,
+        iaStatus: 'erro_rede',
+        duracaoMs: swLote.elapsedMilliseconds,
+        erro: '$aviso ($erro)',
+      );
       return _resultadosFallbackLote(
         imagens: imagens,
         roteiroId: roteiroId,
@@ -510,30 +744,49 @@ class CapturaIaService {
     }
   }
 
-  Future<ResultadoAnaliseCaptura> _analisarDiretoNoProvedor({
+  Future<_ResultadoByok> _analisarDiretoNoProvedor({
     required ImagemParaAnaliseCaptura imagem,
     required ConfiguracaoProvedorIa config,
     required String chave,
     required PerfilResolucaoCamera perfil,
     required MoedaPreferida moeda,
+    int maxLado = 768,
+    bool ehAutoRetry = false,
   }) async {
-    final bytes = await imagem.abrirConteudo().fold<List<int>>(
-      <int>[],
-      (acumulado, bloco) => acumulado..addAll(bloco),
+    final sw = Stopwatch()..start();
+    final bytesOriginais = Uint8List.fromList(
+      await imagem.abrirConteudo().fold<List<int>>(
+        <int>[],
+        (acumulado, bloco) => acumulado..addAll(bloco),
+      ),
     );
-    final mime = _resolverMimeType(imagem.nomeArquivo, imagem.mimeType);
+    final preparada = await ImagemOtimizacaoService.instance.prepararParaIa(
+      bytesOriginais,
+      maxLado: maxLado,
+    );
+    String? textoBrutoResposta;
+    final bytes = preparada.bytes;
+    final mime =
+        preparada.mimeType ?? _resolverMimeType(imagem.nomeArquivo, imagem.mimeType);
     final endpoint = config.provedor.endpoint;
     final Uri uri;
     final Map<String, String> headers;
     final Map<String, dynamic> payload;
     final dataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
+    final blocoOcr = preparada.textoOcr != null
+        ? '\nTexto extraído por OCR local na imagem original (use como apoio para nomes, valores e endereços, sem inventar):\n${preparada.textoOcr}\n'
+        : '';
     final prompt = '''
-Analise esta imagem de viagem e extraia os lugares, restaurantes, experiências, hospedagens, pontos de interesse ou itens de compra citados. Não invente dados. Retorne JSON com a forma {"itens":[{"nome":"...","categoria":"Comida|Experiencia|Hospedagem|PontoDeInteresse|Compras","endereco":null,"valorEstimado":null,"moeda":null,"notas":null,"descricao":null,"requerRevisao":false,"motivoRevisao":null}]}. Para este fluxo, priorize o item mais destacado na imagem. Sinalize revisão somente se a pessoa puder resolver uma ambiguidade concreta conferindo ou editando o item; falta de preço/endereço não exige revisão. Se requerRevisao=true, informe motivoRevisao com a ação que falta. Preço e moeda só podem ser preenchidos quando estiverem explícitos.
+Analise esta imagem de viagem e extraia os lugares, restaurantes, experiências, hospedagens, pontos de interesse ou itens de compra citados. Não invente dados. Nunca use @handle, username ou palavras grudadas como nome (ex.: transforme "@opaulistinhasanduiches" em "O Paulistinha Sanduíches" e "BolodaMadre" em "Bolo da Madre"), sempre separando as palavras com espaços e capitalização legível. Retorne JSON com a forma {"itens":[{"nome":"...","categoria":"Comida|Experiencia|Hospedagem|PontoDeInteresse|Compras","endereco":null,"valorEstimado":null,"moeda":null,"notas":null,"descricao":null,"requerRevisao":false,"motivoRevisao":null}]}. Para este fluxo, priorize o item mais destacado na imagem. Para "endereco": se estiver visível na imagem/OCR, use-o; se não estiver escrito, mas o estabelecimento, ponto turístico ou local for reconhecido de forma inequívoca pelo nome, cidade, @handle ou contexto visual/OCR, informe o endereço real conhecido (ou bairro e cidade); se o local for desconhecido ou ambíguo, retorne null sem inventar. Sinalize revisão somente se a pessoa puder resolver uma ambiguidade concreta conferindo ou editando o item; falta de preço/endereço não exige revisão. Se requerRevisao=true, informe motivoRevisao com a ação que falta. Preço e moeda só podem ser preenchidos quando estiverem explícitos.$blocoOcr
 ''';
 
+    final modeloNormalizado = ConfiguracaoProvedorIaService.normalizarModelo(
+      config.provedor,
+      config.modelo,
+    );
     if (config.provedor == ProvedorIaPessoal.gemini) {
       uri = Uri.parse(
-        '$endpoint/v1beta/models/${Uri.encodeComponent(config.modelo)}:generateContent',
+        '$endpoint/v1beta/models/${Uri.encodeComponent(modeloNormalizado)}:generateContent',
       );
       headers = {'Content-Type': 'application/json', 'x-goog-api-key': chave};
       payload = {
@@ -566,7 +819,7 @@ Analise esta imagem de viagem e extraia os lugares, restaurantes, experiências,
         'Authorization': 'Bearer $chave',
       };
       payload = {
-        'model': config.modelo,
+        'model': modeloNormalizado,
         'temperature': 0.1,
         'response_format': {'type': 'json_object'},
         'messages': [
@@ -598,55 +851,613 @@ Analise esta imagem de viagem e extraia os lugares, restaurantes, experiências,
     } finally {
       cliente.close();
     }
-    if (resposta.statusCode < 200 || resposta.statusCode >= 300) {
-      throw StateError('Provedor de IA retornou HTTP ${resposta.statusCode}.');
+    try {
+      if (resposta.statusCode < 200 || resposta.statusCode >= 300) {
+        textoBrutoResposta = resposta.body.length > 1000
+            ? resposta.body.substring(0, 1000)
+            : resposta.body;
+        final detalhe = _extrairDetalheErroProvedor(resposta.body);
+        throw StateError(
+          detalhe == null
+              ? 'Provedor de IA retornou HTTP ${resposta.statusCode}.'
+              : 'Provedor de IA retornou HTTP ${resposta.statusCode}: $detalhe',
+        );
+      }
+      final root = jsonDecode(resposta.body);
+      final texto = config.provedor == ProvedorIaPessoal.gemini
+          ? _lerTextoGemini(root)
+          : _lerTextoOpenAi(root);
+      textoBrutoResposta = texto;
+      final extraido = jsonDecode(texto);
+      final lista = extraido is List
+          ? extraido
+          : extraido is Map
+          ? (extraido['itens'] as List? ?? extraido['items'] as List? ?? const [])
+          : const [];
+      if (lista.isEmpty || lista.first is! Map) {
+        throw const FormatException(
+          'O provedor não retornou um item utilizável.',
+        );
+      }
+      final item = Map<String, dynamic>.from(lista.first as Map);
+      final nome = (_campo(item, 'nome') ?? '').toString().trim();
+      if (nome.isEmpty) {
+        throw const FormatException('O provedor não identificou o nome do item.');
+      }
+      final motivo = (_campo(item, 'motivoRevisao') ?? '').toString().trim();
+      final requerRevisao = _campo(item, 'requerRevisao') == true;
+      final preco = _campo(item, 'valorEstimado');
+      final resultado = ResultadoAnaliseCaptura(
+        nome: nome,
+        categoria: _mapearCategoriaBackend(
+          (_campo(item, 'categoria') ?? '').toString(),
+        ),
+        subtitulo: (_campo(item, 'descricao') ?? '').toString(),
+        localNome: nome,
+        bairroOuRegiao: (_campo(item, 'endereco') ?? 'A confirmar').toString(),
+        endereco: (_campo(item, 'endereco') ?? '').toString(),
+        precoEstimado: preco is num ? preco.toDouble() : 0,
+        moeda: (_campo(item, 'moeda') ?? moeda.codigo).toString(),
+        comentario: (_campo(item, 'notas') ?? '').toString(),
+        resumoPerfilAplicado:
+            '${perfil.label} · análise direta com ${config.provedor.rotulo}',
+        veioDaApi: true,
+        modeloEfetivo: '${config.provedor.name}:$modeloNormalizado',
+        requerRevisao: requerRevisao,
+        motivoRevisao: requerRevisao
+            ? (motivo.isEmpty ? 'Confira o nome e a categoria do item.' : motivo)
+            : null,
+        completudeDados: requerRevisao ? 'Parcial' : 'Completo',
+      );
+      return _ResultadoByok(
+        resultado: resultado,
+        pipeline: 'BYOK:${config.provedor.name}:$modeloNormalizado',
+        bytesOriginais: bytesOriginais.lengthInBytes,
+        bytesOtimizados: bytes.lengthInBytes,
+        maxLado: maxLado,
+        ocrTexto: preparada.textoOcr,
+        ocrStatus: preparada.ocrStatus,
+        ocrDuracaoMs: preparada.ocrDuracaoMs,
+        ocrErro: preparada.ocrErro,
+        ehAutoRetry: ehAutoRetry,
+        duracaoMs: sw.elapsedMilliseconds,
+        respostaBrutaIa: textoBrutoResposta,
+      );
+    } catch (erro) {
+      unawaited(
+        DebugIaTelemetryService.instance.registrar(
+          fluxo: 'captura',
+          pipeline: 'BYOK:${config.provedor.name}:$modeloNormalizado',
+          chavePessoalPresente: true,
+          nomeArquivo: imagem.nomeArquivo,
+          bytesOriginais: bytesOriginais.lengthInBytes,
+          bytesOtimizados: bytes.lengthInBytes,
+          maxLado: maxLado,
+          ocrTexto: preparada.textoOcr,
+          ocrStatus: preparada.ocrStatus,
+          ocrDuracaoMs: preparada.ocrDuracaoMs,
+          ocrErro: preparada.ocrErro,
+          iaStatus: 'erro',
+          usouAutoRetry: ehAutoRetry,
+          duracaoMs: sw.elapsedMilliseconds,
+          respostaBrutaIa: textoBrutoResposta,
+          mapKit: {'status': 'pulado_ia_falhou'},
+          erro: erro.toString(),
+        ),
+      );
+      rethrow;
     }
-    final root = jsonDecode(resposta.body);
-    final texto = config.provedor == ProvedorIaPessoal.gemini
-        ? _lerTextoGemini(root)
-        : _lerTextoOpenAi(root);
-    final extraido = jsonDecode(texto);
-    final lista = extraido is List
-        ? extraido
-        : extraido is Map
-        ? (extraido['itens'] as List? ?? extraido['items'] as List? ?? const [])
-        : const [];
-    if (lista.isEmpty || lista.first is! Map) {
-      throw const FormatException(
-        'O provedor não retornou um item utilizável.',
+  }
+
+  String? _extrairDetalheErroProvedor(String body) {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map) {
+        final erro = decoded['error'];
+        String? mensagem;
+        if (erro is Map) {
+          mensagem = erro['message']?.toString().trim();
+        } else if (erro is String) {
+          mensagem = erro.trim();
+        }
+        mensagem ??= decoded['message']?.toString().trim();
+        if (mensagem != null && mensagem.isNotEmpty) {
+          final limpa = mensagem.replaceAll(RegExp(r'\s+'), ' ');
+          return limpa.length > 240 ? '${limpa.substring(0, 240)}...' : limpa;
+        }
+      }
+    } catch (_) {}
+    final limpa = trimmed.replaceAll(RegExp(r'\s+'), ' ');
+    return limpa.length > 240 ? '${limpa.substring(0, 240)}...' : limpa;
+  }
+
+  void _registrarFalhaLoteStage({
+    required List<ImagemParaAnaliseCaptura> imagens,
+    Map<int, ({
+      int bytesOriginais,
+      int bytesOtimizados,
+      String? ocrTexto,
+      String ocrStatus,
+      int? ocrDuracaoMs,
+      String? ocrErro,
+    })>? metricasEnvio,
+    required String iaStatus,
+    int? duracaoMs,
+    String? respostaBrutaIa,
+    required String erro,
+  }) {
+    for (var i = 0; i < imagens.length; i++) {
+      final metrica = metricasEnvio?[i];
+      unawaited(
+        DebugIaTelemetryService.instance.registrar(
+          fluxo: 'captura',
+          pipeline: 'STA.Api:/api/extracao/prints',
+          chavePessoalPresente: false,
+          nomeArquivo: imagens[i].nomeArquivo,
+          bytesOriginais: metrica?.bytesOriginais,
+          bytesOtimizados: metrica?.bytesOtimizados,
+          maxLado: 768,
+          ocrTexto: metrica?.ocrTexto,
+          ocrStatus: metrica?.ocrStatus ?? 'nao_executado',
+          ocrDuracaoMs: metrica?.ocrDuracaoMs,
+          ocrErro: metrica?.ocrErro,
+          iaStatus: iaStatus,
+          usouAutoRetry: false,
+          duracaoMs: duracaoMs,
+          respostaBrutaIa: respostaBrutaIa,
+          mapKit: {'status': 'pulado_ia_falhou'},
+          erro: erro,
+        ),
       );
     }
-    final item = Map<String, dynamic>.from(lista.first as Map);
-    final nome = (_campo(item, 'nome') ?? '').toString().trim();
-    if (nome.isEmpty) {
-      throw const FormatException('O provedor não identificou o nome do item.');
+  }
+
+  Future<({ResultadoAnaliseCaptura resultado, Map<String, dynamic> telemetria})>
+  _enriquecerResultadoComMapKit(
+    ResultadoAnaliseCaptura resultado, {
+    required String roteiroId,
+    required int diaPrevisto,
+    String? ocrTexto,
+    List<({double lat, double lng})>? batchCoords,
+  }) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) {
+      return (
+        resultado: resultado,
+        telemetria: {'status': 'pulado_plataforma'},
+      );
     }
-    final motivo = (_campo(item, 'motivoRevisao') ?? '').toString().trim();
-    final requerRevisao = _campo(item, 'requerRevisao') == true;
-    final preco = _campo(item, 'valorEstimado');
-    return ResultadoAnaliseCaptura(
-      nome: nome,
-      categoria: _mapearCategoriaBackend(
-        (_campo(item, 'categoria') ?? '').toString(),
-      ),
-      subtitulo: (_campo(item, 'descricao') ?? '').toString(),
-      localNome: nome,
-      bairroOuRegiao: (_campo(item, 'endereco') ?? 'A confirmar').toString(),
-      endereco: (_campo(item, 'endereco') ?? '').toString(),
-      precoEstimado: preco is num ? preco.toDouble() : 0,
-      moeda: (_campo(item, 'moeda') ?? moeda.codigo).toString(),
-      comentario: (_campo(item, 'notas') ?? '').toString(),
-      resumoPerfilAplicado:
-          '${perfil.label} · análise direta com ${config.provedor.rotulo}',
-      veioDaApi: true,
-      modeloEfetivo: '${config.provedor.name}:${config.modelo}',
-      requerRevisao: requerRevisao,
-      motivoRevisao: requerRevisao
-          ? (motivo.isEmpty ? 'Confira o nome e a categoria do item.' : motivo)
-          : null,
-      completudeDados: requerRevisao ? 'Parcial' : 'Completo',
+    if (!resultado.veioDaApi) {
+      return (
+        resultado: resultado,
+        telemetria: {'status': 'pulado_sem_api'},
+      );
+    }
+    final nome = resultado.nome.trim();
+    if (nome.isEmpty) {
+      return (
+        resultado: resultado,
+        telemetria: {'status': 'pulado_sem_nome'},
+      );
+    }
+    final enderecoAtual = resultado.endereco.trim();
+    if (_enderecoPareceCompleto(enderecoAtual)) {
+      return (
+        resultado: resultado,
+        telemetria: {
+          'status': 'pulado_endereco_completo',
+          'enderecoAntes': enderecoAtual,
+        },
+      );
+    }
+
+    final ehPlaceholder = enderecoAtual.isEmpty ||
+        enderecoAtual.toLowerCase() == 'a confirmar' ||
+        enderecoAtual.toLowerCase() == 'null';
+    final dicaGeografica = ehPlaceholder
+        ? _extrairDicaGeografica(
+            nome: nome,
+            subtitulo: resultado.subtitulo,
+            comentario: resultado.comentario,
+            ocrTexto: ocrTexto,
+          )
+        : null;
+    final ancora = _resolverAncoraEmCascata(
+      roteiroId: roteiroId,
+      diaPrevisto: diaPrevisto,
+      enderecoAtual: ehPlaceholder ? null : enderecoAtual,
+      dicaGeografica: dicaGeografica,
+      batchCoords: batchCoords,
+    );
+    final expectedCountryIso = _inferirIsoPais(
+      enderecoAtual: ehPlaceholder ? null : enderecoAtual,
+      dicaGeografica: dicaGeografica,
+      destinoRoteiro: ancora.destinoRoteiro,
+      combinado:
+          '$nome ${resultado.subtitulo} ${resultado.comentario} ${ocrTexto ?? ''}',
+    );
+    final consulta = ehPlaceholder
+        ? (ancora.query != null ? '$nome, ${ancora.query}' : nome)
+        : '$nome, $enderecoAtual';
+    final sw = Stopwatch()..start();
+
+    try {
+      final res = await const MethodChannel('sta/geocoder')
+          .invokeMapMethod<String, dynamic>('searchPlace', {
+            'query': consulta,
+            'name': nome,
+            if (expectedCountryIso != null)
+              'expectedCountryIso': expectedCountryIso,
+            if (ancora.query != null) 'anchorQuery': ancora.query,
+            if (ancora.lat != null) 'anchorLat': ancora.lat,
+            if (ancora.lng != null) 'anchorLng': ancora.lng,
+            'category': resultado.categoria.name,
+          })
+          .timeout(const Duration(seconds: 4));
+
+      if (res == null) {
+        return (
+          resultado: resultado,
+          telemetria: {
+            'status': 'sem_resultado_util',
+            'motivo': 'sem_resultados',
+            'consulta': consulta,
+            'ancoraOrigem': ancora.origem,
+            if (expectedCountryIso != null)
+              'expectedCountryIso': expectedCountryIso,
+            'enderecoAntes': enderecoAtual,
+            'duracaoMs': sw.elapsedMilliseconds,
+          },
+        );
+      }
+
+      final enderecoMapKit = (res['address'] ?? '').toString().trim();
+      final nomeMapKit = (res['name'] ?? '').toString().trim();
+      final isoPais =
+          (res['isoCountryCode'] ?? '').toString().trim().toUpperCase();
+      final confident = res['confident'] == true;
+      final discardReason = res['discardReason']?.toString().trim();
+      final lat = (res['latitude'] as num?)?.toDouble();
+      final lng = (res['longitude'] as num?)?.toDouble();
+      final rawCandidates = res['candidates'];
+      final candidates = rawCandidates is List
+          ? rawCandidates
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList(growable: false)
+          : const <Map<String, dynamic>>[];
+
+      if (!confident) {
+        final opcoesValidas = candidates
+            .where(
+              (c) =>
+                  c['hasStreetNumberOrPostal'] == true &&
+                  (c['address'] ?? '').toString().trim().isNotEmpty,
+            )
+            .map((c) {
+              final cNome = (c['name'] ?? '').toString().trim();
+              final cEnd = (c['address'] ?? '').toString().trim();
+              return cNome.isNotEmpty ? '$cNome — $cEnd' : cEnd;
+            })
+            .toList(growable: false);
+
+        if (opcoesValidas.isNotEmpty &&
+            (discardReason == 'baixa_confianca' ||
+                discardReason == 'distancia_acima_limite')) {
+          final comRevisao = ResultadoAnaliseCaptura(
+            nome: resultado.nome,
+            categoria: resultado.categoria,
+            subtitulo: resultado.subtitulo,
+            localNome: resultado.localNome,
+            bairroOuRegiao: resultado.bairroOuRegiao,
+            endereco: resultado.endereco,
+            precoEstimado: resultado.precoEstimado,
+            moeda: resultado.moeda,
+            comentario: resultado.comentario,
+            resumoPerfilAplicado: resultado.resumoPerfilAplicado,
+            veioDaApi: resultado.veioDaApi,
+            modeloEfetivo: resultado.modeloEfetivo,
+            tempoMs: resultado.tempoMs,
+            aviso: resultado.aviso,
+            requerRevisao: true,
+            motivoRevisao: opcoesValidas.length > 1
+                ? 'Confirme qual unidade ou endereço corresponde ao local.'
+                : 'Confirme se o endereço encontrado corresponde ao local.',
+            completudeDados: 'Parcial',
+            itemSalvoId: resultado.itemSalvoId,
+            sugestoesEndereco: opcoesValidas,
+          );
+          return (
+            resultado: comRevisao,
+            telemetria: {
+              'status': 'baixa_confianca',
+              'motivo': discardReason,
+              'consulta': consulta,
+              'ancoraOrigem': ancora.origem,
+              if (expectedCountryIso != null)
+                'expectedCountryIso': expectedCountryIso,
+              'enderecoAntes': enderecoAtual,
+              'candidatos': opcoesValidas,
+              'duracaoMs': sw.elapsedMilliseconds,
+            },
+          );
+        }
+
+        return (
+          resultado: resultado,
+          telemetria: {
+            'status': 'sem_resultado_util',
+            'motivo': discardReason ?? 'baixa_confianca',
+            'consulta': consulta,
+            'ancoraOrigem': ancora.origem,
+            if (expectedCountryIso != null)
+              'expectedCountryIso': expectedCountryIso,
+            'enderecoAntes': enderecoAtual,
+            'enderecoRetornado': enderecoMapKit,
+            if (nomeMapKit.isNotEmpty) 'nomeRetornado': nomeMapKit,
+            if (isoPais.isNotEmpty) 'isoPaisRetornado': isoPais,
+            'duracaoMs': sw.elapsedMilliseconds,
+          },
+        );
+      }
+
+      final enriquecido = ResultadoAnaliseCaptura(
+        nome: resultado.nome,
+        categoria: resultado.categoria,
+        subtitulo: resultado.subtitulo,
+        localNome: resultado.localNome,
+        bairroOuRegiao: enderecoMapKit,
+        endereco: enderecoMapKit,
+        precoEstimado: resultado.precoEstimado,
+        moeda: resultado.moeda,
+        comentario: resultado.comentario,
+        resumoPerfilAplicado: resultado.resumoPerfilAplicado,
+        veioDaApi: resultado.veioDaApi,
+        modeloEfetivo: resultado.modeloEfetivo,
+        tempoMs: resultado.tempoMs,
+        aviso: resultado.aviso,
+        requerRevisao: resultado.requerRevisao,
+        motivoRevisao: resultado.motivoRevisao,
+        completudeDados: resultado.completudeDados,
+        itemSalvoId: resultado.itemSalvoId,
+        latitude: lat,
+        longitude: lng,
+      );
+      return (
+        resultado: enriquecido,
+        telemetria: {
+          'status': 'enriquecido',
+          'consulta': consulta,
+          'ancoraOrigem': ancora.origem,
+          if (expectedCountryIso != null)
+            'expectedCountryIso': expectedCountryIso,
+          'enderecoAntes': enderecoAtual,
+          'enderecoDepois': enderecoMapKit,
+          if (nomeMapKit.isNotEmpty) 'nomeRetornado': nomeMapKit,
+          if (isoPais.isNotEmpty) 'isoPaisRetornado': isoPais,
+          if (res['score'] != null) 'score': res['score'],
+          'duracaoMs': sw.elapsedMilliseconds,
+        },
+      );
+    } catch (erro) {
+      return (
+        resultado: resultado,
+        telemetria: {
+          'status': 'erro',
+          'consulta': consulta,
+          'ancoraOrigem': ancora.origem,
+          'enderecoAntes': enderecoAtual,
+          'duracaoMs': sw.elapsedMilliseconds,
+          'erro': erro.toString(),
+        },
+      );
+    }
+  }
+
+  ({String? query, double? lat, double? lng, String origem, String? destinoRoteiro})
+  _resolverAncoraEmCascata({
+    required String roteiroId,
+    required int diaPrevisto,
+    required String? enderecoAtual,
+    required String? dicaGeografica,
+    List<({double lat, double lng})>? batchCoords,
+  }) {
+    final roteiro = StaAppState.instance.roteiros
+        .where((r) => r.id == roteiroId)
+        .firstOrNull;
+    final destino = roteiro?.destino.trim();
+    final destinoValido =
+        (destino != null && destino.isNotEmpty) ? destino : null;
+
+    // 1. Cidade/endereço lido no OCR ou pela IA
+    if (enderecoAtual != null && enderecoAtual.isNotEmpty) {
+      return (
+        query: enderecoAtual,
+        lat: null,
+        lng: null,
+        origem: 'ia_endereco',
+        destinoRoteiro: destinoValido,
+      );
+    }
+    if (dicaGeografica != null && dicaGeografica.isNotEmpty) {
+      return (
+        query: dicaGeografica,
+        lat: null,
+        lng: null,
+        origem: 'ocr_ou_ia_dica',
+        destinoRoteiro: destinoValido,
+      );
+    }
+
+    // 2. Centro dos outros lugares já resolvidos no mesmo dia do roteiro
+    final coordsDia = <({double lat, double lng})>[
+      if (roteiro != null)
+        for (final item in roteiro.itens)
+          if (item.diaPrevisto == diaPrevisto &&
+              (item.latitude != 0 || item.longitude != 0))
+            (lat: item.latitude, lng: item.longitude),
+      if (batchCoords != null) ...batchCoords,
+    ];
+    if (coordsDia.isNotEmpty) {
+      var somaLat = 0.0;
+      var somaLng = 0.0;
+      for (final c in coordsDia) {
+        somaLat += c.lat;
+        somaLng += c.lng;
+      }
+      return (
+        query: destinoValido,
+        lat: somaLat / coordsDia.length,
+        lng: somaLng / coordsDia.length,
+        origem: 'centro_dia_roteiro',
+        destinoRoteiro: destinoValido,
+      );
+    }
+
+    // 3. Destino do roteiro
+    if (destinoValido != null) {
+      return (
+        query: destinoValido,
+        lat: null,
+        lng: null,
+        origem: 'destino_roteiro',
+        destinoRoteiro: destinoValido,
+      );
+    }
+
+    return (
+      query: null,
+      lat: null,
+      lng: null,
+      origem: 'sem_ancora',
+      destinoRoteiro: null,
     );
   }
+
+  String? _inferirIsoPais({
+    required String? enderecoAtual,
+    required String? dicaGeografica,
+    required String? destinoRoteiro,
+    required String combinado,
+  }) {
+    final texto =
+        '${enderecoAtual ?? ''} ${dicaGeografica ?? ''} ${destinoRoteiro ?? ''} $combinado';
+    final lower = texto.toLowerCase();
+    if (RegExp(r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF¥￥]').hasMatch(texto) ||
+        lower.contains('japan') ||
+        lower.contains('japão') ||
+        lower.contains('japao') ||
+        lower.contains('tokyo') ||
+        lower.contains('tóquio') ||
+        lower.contains('toquio') ||
+        lower.contains('osaka') ||
+        lower.contains('kyoto') ||
+        lower.contains('shibuya') ||
+        lower.contains('shinjuku') ||
+        lower.contains('namba')) {
+      return 'JP';
+    }
+    if (lower.contains('brasil') ||
+        lower.contains('brazil') ||
+        lower.contains('jundiaí') ||
+        lower.contains('jundiai') ||
+        lower.contains('são paulo') ||
+        lower.contains('sao paulo') ||
+        lower.contains('rio de janeiro')) {
+      return 'BR';
+    }
+    if (lower.contains('south korea') || lower.contains('seoul')) return 'KR';
+    if (lower.contains('france') || lower.contains('paris')) return 'FR';
+    if (lower.contains('uk') || lower.contains('london')) return 'GB';
+    if (lower.contains('usa') ||
+        lower.contains('united states') ||
+        lower.contains('new york') ||
+        lower.contains('orlando') ||
+        lower.contains('miami')) {
+      return 'US';
+    }
+    if (lower.contains('portugal') || lower.contains('lisbon') || lower.contains('lisboa')) {
+      return 'PT';
+    }
+    if (lower.contains('spain') || lower.contains('madrid')) return 'ES';
+    if (lower.contains('italy') || lower.contains('rome') || lower.contains('roma')) {
+      return 'IT';
+    }
+    return null;
+  }
+
+  String? _extrairDicaGeografica({
+    required String nome,
+    required String subtitulo,
+    required String comentario,
+    String? ocrTexto,
+  }) {
+    final combinado = '$nome $subtitulo $comentario ${ocrTexto ?? ''}';
+    final lower = combinado.toLowerCase();
+    const cidadesJapao = <String, String>{
+      'osaka': 'Osaka, Japan',
+      'namba': 'Osaka, Japan',
+      'dotonbori': 'Osaka, Japan',
+      'shinsaibashi': 'Osaka, Japan',
+      'umeda': 'Osaka, Japan',
+      'kyoto': 'Kyoto, Japan',
+      'quioto': 'Kyoto, Japan',
+      'shibuya': 'Tokyo, Japan',
+      'shinjuku': 'Tokyo, Japan',
+      'ginza': 'Tokyo, Japan',
+      'harajuku': 'Tokyo, Japan',
+      'asakusa': 'Tokyo, Japan',
+      'akihabara': 'Tokyo, Japan',
+      'tokyo': 'Tokyo, Japan',
+      'tóquio': 'Tokyo, Japan',
+      'toquio': 'Tokyo, Japan',
+    };
+    for (final entry in cidadesJapao.entries) {
+      if (lower.contains(entry.key)) return entry.value;
+    }
+    final temEscritaJaponesa = RegExp(
+      r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF¥￥]',
+    ).hasMatch(combinado);
+    if (temEscritaJaponesa ||
+        lower.contains('japan') ||
+        lower.contains('japão') ||
+        lower.contains('japao')) {
+      return 'Japan';
+    }
+    const outrasCidades = <String, String>{
+      'seoul': 'Seoul, South Korea',
+      'seul': 'Seoul, South Korea',
+      'paris': 'Paris, France',
+      'london': 'London, UK',
+      'londres': 'London, UK',
+      'new york': 'New York, USA',
+      'nova york': 'New York, USA',
+      'orlando': 'Orlando, USA',
+      'miami': 'Miami, USA',
+      'lisboa': 'Lisbon, Portugal',
+      'lisbon': 'Lisbon, Portugal',
+      'madrid': 'Madrid, Spain',
+      'roma': 'Rome, Italy',
+      'rome': 'Rome, Italy',
+    };
+    for (final entry in outrasCidades.entries) {
+      if (lower.contains(entry.key)) return entry.value;
+    }
+    return null;
+  }
+
+  bool _enderecoPareceCompleto(String endereco) {
+    final limpo = endereco.trim();
+    if (limpo.isEmpty) return false;
+    if (RegExp(r'\d').hasMatch(limpo)) return true;
+    final lower = limpo.toLowerCase();
+    return RegExp(
+      r'\b(rua|r\.|av\.?|avenida|alameda|travessa|praça|praca|estrada|rodovia|street|st\.?|ave\.?|road|rd\.?|dori)\b',
+    ).hasMatch(lower);
+  }
+
+
 
   String _lerTextoGemini(dynamic resposta) {
     if (resposta is! Map)
@@ -756,20 +1567,18 @@ Analise esta imagem de viagem e extraia os lugares, restaurantes, experiências,
     final completudeDados = (_campo(item, 'completudeDados') ?? 'NaoAvaliado')
         .toString();
     final possivelDuplicata = _campo(item, 'possivelDuplicata') == true;
+    final descricao = (_campo(item, 'descricao') ?? '').toString().trim();
+    final notas = (_campo(item, 'notas') ?? '').toString().trim();
     final comentarios = <String>[
-      if (mensagemUsuario.isNotEmpty) mensagemUsuario,
-      if (requerRevisao && motivoRevisao.isNotEmpty) motivoRevisao,
+      if (notas.isNotEmpty) notas,
       if (possivelDuplicata) 'Possível duplicata',
-      if (avisoPolitica != null) avisoPolitica,
     ];
 
     return ResultadoAnaliseCaptura(
       nome: nomeExtraido.isNotEmpty ? nomeExtraido : 'Item extraído da foto',
       categoria: categoria,
-      subtitulo: modeloEfetivo != null && modeloEfetivo.isNotEmpty
-          ? 'Extraído via $modeloEfetivo'
-          : 'Extraído pela STA.Api',
-      localNome: nomeExtraido.isNotEmpty ? nomeExtraido : nomeArquivo,
+      subtitulo: descricao,
+      localNome: nomeExtraido,
       bairroOuRegiao: 'A confirmar',
       endereco: endereco,
       precoEstimado: preco,
@@ -911,19 +1720,20 @@ Analise esta imagem de viagem e extraia os lugares, restaurantes, experiências,
   }) {
     final baseNomeLimpo = _limparNomeArquivo(nomeArquivo);
     final categoriaInferida = _inferirCategoriaPorNome(baseNomeLimpo);
+    final agora = DateTime.now();
+    final dd = agora.day.toString().padLeft(2, '0');
+    final mm = agora.month.toString().padLeft(2, '0');
 
     return ResultadoAnaliseCaptura(
-      nome: baseNomeLimpo.isNotEmpty
-          ? 'Captura: $baseNomeLimpo'
-          : 'Item capturado por foto',
+      nome: baseNomeLimpo.isNotEmpty ? baseNomeLimpo : 'Sem nome · $dd/$mm',
       categoria: categoriaInferida,
-      subtitulo: 'Sugestão local (${perfil.label})',
+      subtitulo: '',
       localNome: '',
       bairroOuRegiao: 'A identificar',
       endereco: '',
       precoEstimado: 0.0,
       moeda: moeda.codigo,
-      comentario: 'Revisar campos da foto ($nomeArquivo, roteiro $roteiroId).',
+      comentario: '',
       resumoPerfilAplicado: resumoPerfil,
       veioDaApi: false,
       aviso: aviso,
@@ -974,6 +1784,20 @@ Analise esta imagem de viagem e extraia os lugares, restaurantes, experiências,
     final semExtensao = nomeArquivo.replaceAll(RegExp(r'\.[^.]+$'), '');
     final comEspacos = semExtensao.replaceAll(RegExp(r'[_-]+'), ' ').trim();
     if (comEspacos.isEmpty) return '';
+
+    final lower = comEspacos.toLowerCase();
+    final ehNomeTecnico =
+        lower.contains('image picker') ||
+        lower.contains('imagepicker') ||
+        RegExp(
+          r'[0-9a-f]{8}[\s_-]?[0-9a-f]{4}[\s_-]?[0-9a-f]{4}',
+        ).hasMatch(lower) ||
+        RegExp(
+          r'^(img|pxl|dsc\w*|dcim|screenshot|screen\s*shot|captura(\s+de\s+tela)?|photo|pic|tmp|scaled|trimmed|captura)(\s+\d.*)?$',
+        ).hasMatch(lower) ||
+        RegExp(r'^[\d\s]+$').hasMatch(lower);
+    if (ehNomeTecnico) return '';
+
     return comEspacos.length > 42
         ? '${comEspacos.substring(0, 42)}...'
         : comEspacos;
@@ -1007,4 +1831,34 @@ Analise esta imagem de viagem e extraia os lugares, restaurantes, experiências,
     }
     return CategoriaItem.atracao;
   }
+}
+
+class _ResultadoByok {
+  final ResultadoAnaliseCaptura resultado;
+  final String pipeline;
+  final int bytesOriginais;
+  final int bytesOtimizados;
+  final int maxLado;
+  final String? ocrTexto;
+  final String ocrStatus;
+  final int? ocrDuracaoMs;
+  final String? ocrErro;
+  final bool ehAutoRetry;
+  final int duracaoMs;
+  final String? respostaBrutaIa;
+
+  const _ResultadoByok({
+    required this.resultado,
+    required this.pipeline,
+    required this.bytesOriginais,
+    required this.bytesOtimizados,
+    required this.maxLado,
+    required this.ocrTexto,
+    required this.ocrStatus,
+    required this.ocrDuracaoMs,
+    required this.ocrErro,
+    required this.ehAutoRetry,
+    required this.duracaoMs,
+    required this.respostaBrutaIa,
+  });
 }
