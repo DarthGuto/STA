@@ -222,6 +222,15 @@ enum StatusPagamentoItem { gratuito, aguardandoPagamento, pago }
 
 enum EstadoIngressoItem { entradaLivre, necessario, obtido }
 
+enum EstadoLocalizacaoItem {
+  aConfirmar('A confirmar'),
+  confirmadoPorEvidencia('Confirmado por evidência'),
+  confirmadoPeloUsuario('Confirmado pelo usuário');
+
+  final String rotulo;
+  const EstadoLocalizacaoItem(this.rotulo);
+}
+
 enum CategoriaItem {
   transporte(label: 'Transporte', icon: Icons.train_outlined),
   hospedagem(label: 'Hospedagem', icon: Icons.hotel_outlined),
@@ -245,6 +254,9 @@ class ItemRoteiro {
   final String endereco;
   final double latitude;
   final double longitude;
+  final EstadoLocalizacaoItem estadoLocalizacao;
+  final String fonteLocalizacao;
+  final List<String> sugestoesEndereco;
   final int diaPrevisto;
   final String horarioInicio;
   final int duracaoMinutos;
@@ -295,6 +307,15 @@ class ItemRoteiro {
       validoDe != null &&
       validoAte != null;
 
+  bool get temCoordenadas =>
+      (latitude != 0 || longitude != 0) &&
+      latitude.isFinite &&
+      longitude.isFinite;
+
+  bool get localizacaoConfirmada =>
+      estadoLocalizacao != EstadoLocalizacaoItem.aConfirmar &&
+      temCoordenadas;
+
   const ItemRoteiro({
     required this.id,
     required this.roteiroId,
@@ -321,6 +342,9 @@ class ItemRoteiro {
     required this.linkExterno,
     required this.tags,
     required this.comentario,
+    this.estadoLocalizacao = EstadoLocalizacaoItem.aConfirmar,
+    this.fonteLocalizacao = '',
+    this.sugestoesEndereco = const [],
     this.certeza = false,
     this.requerIngresso = false,
     this.ingressoAdquirido = false,
@@ -340,6 +364,14 @@ class ItemRoteiro {
   ItemRoteiro copyWith({
     String? id,
     String? roteiroId,
+    String? localNome,
+    String? bairroOuRegiao,
+    String? endereco,
+    double? latitude,
+    double? longitude,
+    EstadoLocalizacaoItem? estadoLocalizacao,
+    String? fonteLocalizacao,
+    List<String>? sugestoesEndereco,
     bool? pagoAntecipadamente,
     StatusPagamentoItem? statusPagamento,
     String? status,
@@ -425,11 +457,14 @@ class ItemRoteiro {
       categoria: categoria,
       nome: nome,
       subtitulo: subtitulo,
-      localNome: localNome,
-      bairroOuRegiao: bairroOuRegiao,
-      endereco: endereco,
-      latitude: latitude,
-      longitude: longitude,
+      localNome: localNome ?? this.localNome,
+      bairroOuRegiao: bairroOuRegiao ?? this.bairroOuRegiao,
+      endereco: endereco ?? this.endereco,
+      latitude: latitude ?? this.latitude,
+      longitude: longitude ?? this.longitude,
+      estadoLocalizacao: estadoLocalizacao ?? this.estadoLocalizacao,
+      fonteLocalizacao: fonteLocalizacao ?? this.fonteLocalizacao,
+      sugestoesEndereco: sugestoesEndereco ?? this.sugestoesEndereco,
       diaPrevisto: diaPrevisto ?? this.diaPrevisto,
       horarioInicio: horarioInicio ?? this.horarioInicio,
       duracaoMinutos: duracaoMinutos ?? this.duracaoMinutos,
@@ -471,6 +506,9 @@ class ItemRoteiro {
           endereco == other.endereco &&
           latitude == other.latitude &&
           longitude == other.longitude &&
+          estadoLocalizacao == other.estadoLocalizacao &&
+          fonteLocalizacao == other.fonteLocalizacao &&
+          listEquals(sugestoesEndereco, other.sugestoesEndereco) &&
           diaPrevisto == other.diaPrevisto &&
           horarioInicio == other.horarioInicio &&
           duracaoMinutos == other.duracaoMinutos &&
@@ -507,6 +545,9 @@ class ItemRoteiro {
     endereco,
     latitude,
     longitude,
+    estadoLocalizacao,
+    fonteLocalizacao,
+    Object.hashAll(sugestoesEndereco),
     diaPrevisto,
     horarioInicio,
     duracaoMinutos,
@@ -1186,8 +1227,11 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
         localNome: resultado.localNome,
         bairroOuRegiao: resultado.bairroOuRegiao,
         endereco: resultado.endereco,
-        latitude: 0,
-        longitude: 0,
+        latitude: resultado.latitude ?? 0,
+        longitude: resultado.longitude ?? 0,
+        estadoLocalizacao: resultado.estadoLocalizacao,
+        fonteLocalizacao: resultado.fonteLocalizacao,
+        sugestoesEndereco: resultado.sugestoesEndereco,
         diaPrevisto: 1,
         horarioInicio: '12:30',
         duracaoMinutos: 60,
@@ -1439,6 +1483,9 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
             endereco: item.endereco,
             latitude: item.latitude,
             longitude: item.longitude,
+            estadoLocalizacao: item.estadoLocalizacao,
+            fonteLocalizacao: item.fonteLocalizacao,
+            sugestoesEndereco: item.sugestoesEndereco,
             diaPrevisto: item.diaPrevisto,
             horarioInicio: item.horarioInicio,
             duracaoMinutos: item.duracaoMinutos,
@@ -2047,6 +2094,9 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
         endereco: _enderecoController.text.trim(),
         latitude: item.latitude,
         longitude: item.longitude,
+        estadoLocalizacao: item.estadoLocalizacao,
+        fonteLocalizacao: item.fonteLocalizacao,
+        sugestoesEndereco: item.sugestoesEndereco,
         diaPrevisto: item.diaPrevisto,
         horarioInicio: _horario,
         duracaoMinutos: duracao,

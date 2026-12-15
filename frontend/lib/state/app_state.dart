@@ -220,6 +220,9 @@ class StaAppState extends ChangeNotifier {
       'linkExterno': item.linkExterno,
       'tags': item.tags,
       'comentario': item.comentario,
+      'estadoLocalizacao': item.estadoLocalizacao.name,
+      'fonteLocalizacao': item.fonteLocalizacao,
+      'sugestoesEndereco': item.sugestoesEndereco,
       'certeza': item.certeza,
       'requerIngresso': item.requerIngresso,
       'ingressoAdquirido': item.ingressoAdquirido,
@@ -241,6 +244,23 @@ class StaAppState extends ChangeNotifier {
     final tags = rawTags is List
         ? rawTags.map((e) => e.toString()).toList()
         : <String>[];
+    final rawSugestoes = json['sugestoesEndereco'];
+    final sugestoesEndereco = rawSugestoes is List
+        ? rawSugestoes
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList()
+        : const <String>[];
+    final lat = (json['latitude'] as num?)?.toDouble() ?? 0.0;
+    final lng = (json['longitude'] as num?)?.toDouble() ?? 0.0;
+    final estadoLocStr = json['estadoLocalizacao']?.toString();
+    final estadoLocalizacao =
+        EstadoLocalizacaoItem.values
+            .where((e) => e.name == estadoLocStr)
+            .firstOrNull ??
+        ((lat != 0 || lng != 0)
+            ? EstadoLocalizacaoItem.confirmadoPorEvidencia
+            : EstadoLocalizacaoItem.aConfirmar);
     final tipoAgendamentoStr = json['tipoAgendamento']?.toString();
     final tipoAgendamento = TipoAgendamentoItem.values.firstWhere(
       (tipo) => tipo.name == tipoAgendamentoStr,
@@ -256,8 +276,8 @@ class StaAppState extends ChangeNotifier {
       localNome: (json['localNome'] ?? '').toString(),
       bairroOuRegiao: (json['bairroOuRegiao'] ?? '').toString(),
       endereco: (json['endereco'] ?? '').toString(),
-      latitude: (json['latitude'] as num?)?.toDouble() ?? 0.0,
-      longitude: (json['longitude'] as num?)?.toDouble() ?? 0.0,
+      latitude: lat,
+      longitude: lng,
       diaPrevisto: (json['diaPrevisto'] as num?)?.toInt() ?? 1,
       horarioInicio: (json['horarioInicio'] ?? '09:00').toString(),
       duracaoMinutos: (json['duracaoMinutos'] as num?)?.toInt() ?? 60,
@@ -280,6 +300,9 @@ class StaAppState extends ChangeNotifier {
       linkExterno: (json['linkExterno'] ?? '').toString(),
       tags: tags,
       comentario: (json['comentario'] ?? '').toString(),
+      estadoLocalizacao: estadoLocalizacao,
+      fonteLocalizacao: (json['fonteLocalizacao'] ?? '').toString(),
+      sugestoesEndereco: sugestoesEndereco,
       certeza: json['certeza'] == true,
       requerIngresso: json['requerIngresso'] == true,
       ingressoAdquirido: json['ingressoAdquirido'] == true,
@@ -660,44 +683,62 @@ class StaAppState extends ChangeNotifier {
     return null;
   }
 
-  ItemRoteiro _combinarItemRemoto(ItemRoteiro remoto, ItemRoteiro local) =>
-      ItemRoteiro(
-        id: remoto.id,
-        roteiroId: local.roteiroId,
-        categoria: remoto.categoria,
-        nome: remoto.nome,
-        subtitulo: remoto.subtitulo,
-        localNome: remoto.localNome,
-        bairroOuRegiao: remoto.bairroOuRegiao,
-        endereco: remoto.endereco,
-        latitude: remoto.latitude,
-        longitude: remoto.longitude,
-        diaPrevisto: local.diaPrevisto,
-        horarioInicio: remoto.horarioInicio,
-        duracaoMinutos: remoto.duracaoMinutos,
-        precoEstimado: remoto.precoEstimado,
-        moeda: remoto.moeda,
-        precoEmReais: remoto.precoEmReais,
-        pagoAntecipadamente: remoto.pagoAntecipadamente,
-        statusPagamento: remoto.statusPagamento,
-        codigoReserva: remoto.codigoReserva,
-        status: remoto.status,
-        prioridade: local.prioridade,
-        avaliacao: remoto.avaliacao,
-        linkExterno: remoto.linkExterno,
-        tags: _preservarOrigemLocal(remoto.tags, local.tags),
-        comentario: remoto.comentario,
-        certeza: remoto.certeza,
-        requerIngresso: remoto.requerIngresso,
-        ingressoAdquirido: remoto.ingressoAdquirido,
-        estadoIngressoAntesPagamento:
-            remoto.estadoIngressoAntesPagamento ??
-            local.estadoIngressoAntesPagamento,
-        tipoAgendamento: remoto.tipoAgendamento,
-        dataFixa: remoto.dataFixa,
-        validoDe: remoto.validoDe,
-        validoAte: remoto.validoAte,
-      );
+  ItemRoteiro _combinarItemRemoto(ItemRoteiro remoto, ItemRoteiro local) {
+    final manterLocalLoc =
+        local.localizacaoConfirmada && !remoto.localizacaoConfirmada;
+    return ItemRoteiro(
+      id: remoto.id,
+      roteiroId: local.roteiroId,
+      categoria: remoto.categoria,
+      nome: remoto.nome,
+      subtitulo: remoto.subtitulo,
+      localNome: remoto.localNome,
+      bairroOuRegiao: manterLocalLoc
+          ? local.bairroOuRegiao
+          : remoto.bairroOuRegiao,
+      endereco: manterLocalLoc ? local.endereco : remoto.endereco,
+      latitude: manterLocalLoc ? local.latitude : remoto.latitude,
+      longitude: manterLocalLoc ? local.longitude : remoto.longitude,
+      diaPrevisto: local.diaPrevisto,
+      horarioInicio: remoto.horarioInicio,
+      duracaoMinutos: remoto.duracaoMinutos,
+      precoEstimado: remoto.precoEstimado,
+      moeda: remoto.moeda,
+      precoEmReais: remoto.precoEmReais,
+      pagoAntecipadamente: remoto.pagoAntecipadamente,
+      statusPagamento: remoto.statusPagamento,
+      codigoReserva: remoto.codigoReserva,
+      status: remoto.status,
+      prioridade: local.prioridade,
+      avaliacao: remoto.avaliacao,
+      linkExterno: remoto.linkExterno,
+      tags: _preservarOrigemLocal(remoto.tags, local.tags),
+      comentario: remoto.comentario,
+      estadoLocalizacao: manterLocalLoc
+          ? local.estadoLocalizacao
+          : (remoto.localizacaoConfirmada
+                ? remoto.estadoLocalizacao
+                : local.estadoLocalizacao),
+      fonteLocalizacao: manterLocalLoc
+          ? local.fonteLocalizacao
+          : (remoto.fonteLocalizacao.isNotEmpty
+                ? remoto.fonteLocalizacao
+                : local.fonteLocalizacao),
+      sugestoesEndereco: remoto.sugestoesEndereco.isNotEmpty
+          ? remoto.sugestoesEndereco
+          : local.sugestoesEndereco,
+      certeza: remoto.certeza,
+      requerIngresso: remoto.requerIngresso,
+      ingressoAdquirido: remoto.ingressoAdquirido,
+      estadoIngressoAntesPagamento:
+          remoto.estadoIngressoAntesPagamento ??
+          local.estadoIngressoAntesPagamento,
+      tipoAgendamento: remoto.tipoAgendamento,
+      dataFixa: remoto.dataFixa,
+      validoDe: remoto.validoDe,
+      validoAte: remoto.validoAte,
+    );
+  }
 
   List<String> _preservarOrigemLocal(
     List<String> tagsRemotas,
@@ -2162,9 +2203,35 @@ class StaAppState extends ChangeNotifier {
     unawaited(_sincronizarNovoItem(item));
   }
 
+  bool _ehPossivelDuplicata(ItemRoteiro novo, ItemRoteiro existente) {
+    final nomeNovo = _normalizarBusca(novo.nome);
+    final nomeExistente = _normalizarBusca(existente.nome);
+    if (nomeNovo.isEmpty || nomeNovo != nomeExistente) return false;
+    final regiaoNova = _normalizarBusca(
+      novo.bairroOuRegiao.isNotEmpty ? novo.bairroOuRegiao : novo.localNome,
+    );
+    final regiaoExistente = _normalizarBusca(
+      existente.bairroOuRegiao.isNotEmpty
+          ? existente.bairroOuRegiao
+          : existente.localNome,
+    );
+    if (regiaoNova.isEmpty || regiaoExistente.isEmpty) return true;
+    return regiaoNova == regiaoExistente ||
+        regiaoNova.contains(regiaoExistente) ||
+        regiaoExistente.contains(regiaoNova);
+  }
+
   void adicionarSugestaoRecebidaDaIa(ItemRoteiro item) {
-    _itensNovosDaIa.add(item.id);
-    adicionarSugestaoGlobal(item);
+    var itemFinal = item;
+    final duplicata = itensSalvos.any(
+      (existente) =>
+          existente.id != item.id && _ehPossivelDuplicata(item, existente),
+    );
+    if (duplicata && !item.tags.contains('Possível duplicata')) {
+      itemFinal = item.copyWith(tags: [...item.tags, 'Possível duplicata']);
+    }
+    _itensNovosDaIa.add(itemFinal.id);
+    adicionarSugestaoGlobal(itemFinal);
   }
 
   Future<void> _sincronizarNovoItem(ItemRoteiro item) async {

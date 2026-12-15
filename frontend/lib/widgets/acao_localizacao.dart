@@ -21,10 +21,24 @@ class AcaoLocalizacao extends StatelessWidget {
     return partesLocalizacaoItem(item).join(', ');
   }
 
+  String get _consultaMapa {
+    final endereco = partesLocalizacaoItem(item).join(', ').trim();
+    if (item.localizacaoConfirmada && endereco.isNotEmpty) {
+      final nome = item.nome.trim();
+      if (nome.isNotEmpty &&
+          !endereco.toLowerCase().contains(nome.toLowerCase())) {
+        return '$nome, $endereco';
+      }
+      return endereco;
+    }
+    return _consulta;
+  }
+
   Future<void> _abrir(BuildContext context) async {
     final preferencia = PreferenciaTransporteService.instance;
     await preferencia.carregar();
     if (!context.mounted) return;
+    final confirmada = item.localizacaoConfirmada;
     final escolha = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: AppColors.cardSurface,
@@ -34,7 +48,7 @@ class AcaoLocalizacao extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
               child: Text(
-                'Abrir localização com',
+                confirmada ? 'Abrir localização com' : 'Buscar localização',
                 style: TextStyle(
                   color: AppColors.textDark,
                   fontSize: 18,
@@ -42,23 +56,42 @@ class AcaoLocalizacao extends StatelessWidget {
                 ),
               ),
             ),
-            for (final (id, label, icon) in [
-              (
+            ListTile(
+              leading: Icon(Icons.map_outlined, color: AppColors.activePrimary),
+              title: Text(
+                confirmada
+                    ? preferencia.mapaPreferido.rotulo
+                    : 'Buscar no mapa (${preferencia.mapaPreferido.rotulo})',
+              ),
+              subtitle: Text(confirmada ? 'Mapa' : 'Localização ainda a confirmar'),
+              onTap: () => Navigator.pop(
+                context,
                 'mapa:${preferencia.mapaPreferido.name}',
-                preferencia.mapaPreferido.rotulo,
-                Icons.map_outlined,
               ),
-              (
-                'transporte:${preferencia.preferido.name}',
-                preferencia.preferido.rotulo,
-                Icons.local_taxi_outlined,
-              ),
-            ])
+            ),
+            if (confirmada)
               ListTile(
-                leading: Icon(icon, color: AppColors.activePrimary),
-                title: Text(label),
-                subtitle: Text(id.startsWith('mapa:') ? 'Mapa' : 'Transporte'),
-                onTap: () => Navigator.pop(context, id),
+                leading: Icon(
+                  Icons.local_taxi_outlined,
+                  color: AppColors.activePrimary,
+                ),
+                title: Text(preferencia.preferido.rotulo),
+                subtitle: const Text('Transporte'),
+                onTap: () => Navigator.pop(
+                  context,
+                  'transporte:${preferencia.preferido.name}',
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                child: Text(
+                  'Confirme o endereço ou a unidade antes de abrir apps de transporte.',
+                  style: TextStyle(
+                    color: AppColors.textDark.withValues(alpha: 0.65),
+                    fontSize: 12.5,
+                  ),
+                ),
               ),
           ],
         ),
@@ -66,7 +99,7 @@ class AcaoLocalizacao extends StatelessWidget {
     );
     if (escolha == null || !context.mounted) return;
 
-    final q = Uri.encodeComponent(_consulta);
+    final q = Uri.encodeComponent(_consultaMapa);
     final mapaPreferido = switch (preferencia.mapaPreferido) {
       AppMapa.apple => Uri.parse('https://maps.apple.com/?q=$q'),
       AppMapa.google => Uri.parse(
@@ -149,6 +182,9 @@ class AcaoLocalizacao extends StatelessWidget {
   Future<({double lat, double lng})?> _resolverCoordenadasSeNecessario() async {
     if (item.latitude != 0 || item.longitude != 0) {
       return (lat: item.latitude, lng: item.longitude);
+    }
+    if (!item.localizacaoConfirmada) {
+      return null;
     }
     final partes = partesLocalizacaoItem(item);
     final destinoRoteiro = StaAppState.instance.roteiros

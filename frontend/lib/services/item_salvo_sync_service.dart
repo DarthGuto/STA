@@ -210,6 +210,22 @@ class ItemSalvoSyncService {
                     ? endereco
                     : (bairro.isNotEmpty ? bairro : nome)));
 
+    final latApi = (json['latitude'] as num?)?.toDouble() ?? 0;
+    final lngApi = (json['longitude'] as num?)?.toDouble() ?? 0;
+    final apiTemCoords = latApi != 0 || lngApi != 0;
+    final manterLocalLoc =
+        itemLocal != null && itemLocal.localizacaoConfirmada && !apiTemCoords;
+    final latitude = manterLocalLoc ? itemLocal.latitude : latApi;
+    final longitude = manterLocalLoc ? itemLocal.longitude : lngApi;
+    final enderecoFinal = manterLocalLoc ? itemLocal.endereco : endereco;
+    final bairroFinal = manterLocalLoc ? itemLocal.bairroOuRegiao : bairro;
+    final estadoLoc = manterLocalLoc
+        ? itemLocal.estadoLocalizacao
+        : (apiTemCoords
+              ? EstadoLocalizacaoItem.confirmadoPorEvidencia
+              : (itemLocal?.estadoLocalizacao ??
+                    EstadoLocalizacaoItem.aConfirmar));
+
     return ItemRoteiro(
       id: (json['id'] ?? itemLocal?.id ?? '').toString(),
       roteiroId: itemLocal?.roteiroId ?? '',
@@ -217,10 +233,10 @@ class ItemSalvoSyncService {
       nome: nome,
       subtitulo: (json['descricao'] ?? '').toString(),
       localNome: localNome,
-      bairroOuRegiao: bairro,
-      endereco: endereco,
-      latitude: (json['latitude'] as num?)?.toDouble() ?? 0,
-      longitude: (json['longitude'] as num?)?.toDouble() ?? 0,
+      bairroOuRegiao: bairroFinal,
+      endereco: enderecoFinal,
+      latitude: latitude,
+      longitude: longitude,
       diaPrevisto: itemLocal?.diaPrevisto ?? 1,
       horarioInicio:
           (json['horarioFixo'] ??
@@ -266,6 +282,9 @@ class ItemSalvoSyncService {
       linkExterno: (json['urlMapa'] ?? '').toString(),
       tags: tags.isEmpty ? (itemLocal?.tags ?? const []) : tags,
       comentario: (json['notas'] ?? '').toString(),
+      estadoLocalizacao: estadoLoc,
+      fonteLocalizacao: itemLocal?.fonteLocalizacao ?? '',
+      sugestoesEndereco: itemLocal?.sugestoesEndereco ?? const [],
       certeza: json['certeza'] == true,
       requerIngresso: json['requerIngresso'] == true,
       ingressoAdquirido: json['ingressoAdquirido'] == true,

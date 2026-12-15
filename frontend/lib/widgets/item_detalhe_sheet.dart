@@ -279,6 +279,17 @@ class _ItemDetalheSheetState extends State<ItemDetalheSheet> {
                                         )
                                       : null,
                                 ),
+                                _StatusPill(
+                                  text: item.estadoLocalizacao.rotulo,
+                                  color: item.localizacaoConfirmada
+                                      ? const Color(0xFF2E7D32)
+                                      : AppColors.textDark,
+                                  fillColor: item.localizacaoConfirmada
+                                      ? null
+                                      : AppColors.sunYellow.withValues(
+                                          alpha: .35,
+                                        ),
+                                ),
                                 if (origem != null)
                                   Tooltip(
                                     message: 'Origem da captura',
@@ -370,6 +381,64 @@ class _ItemDetalheSheetState extends State<ItemDetalheSheet> {
                             text: _local(item),
                           ),
                         ),
+                        if (!item.localizacaoConfirmada &&
+                            item.sugestoesEndereco.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            'Confirmar localização',
+                            style: TextStyle(
+                              color: AppColors.textDark.withValues(alpha: .78),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: item.sugestoesEndereco.map((sugestao) {
+                              return ActionChip(
+                                avatar: Icon(
+                                  Icons.check_circle_outline_rounded,
+                                  size: 16,
+                                  color: AppColors.tealPrimary,
+                                ),
+                                label: Text(
+                                  sugestao,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: AppColors.textDark,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                onPressed: () {
+                                  final texto = sugestao.trim();
+                                  if (texto.isEmpty) return;
+                                  final partes = texto.contains(' — ')
+                                      ? texto.split(' — ')
+                                      : const <String>[];
+                                  final novoLocalNome = partes.length > 1
+                                      ? partes.first.trim()
+                                      : item.localNome;
+                                  final enderecoResolvido = partes.length > 1
+                                      ? partes.sublist(1).join(' — ').trim()
+                                      : texto;
+                                  atualizar(
+                                    item.copyWith(
+                                      localNome: novoLocalNome,
+                                      endereco: enderecoResolvido,
+                                      bairroOuRegiao: enderecoResolvido,
+                                      estadoLocalizacao: EstadoLocalizacaoItem
+                                          .confirmadoPeloUsuario,
+                                      fonteLocalizacao: 'usuario',
+                                    ),
+                                  );
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ],
                         const SizedBox(height: 8),
                         _InfoLinha(
                           icon: Icons.payments_outlined,

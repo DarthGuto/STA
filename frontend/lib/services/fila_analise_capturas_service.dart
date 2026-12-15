@@ -132,7 +132,8 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
       {};
   final Map<String, List<int>> _indicesPorLote = {};
   final Map<String, int> _diasPorLote = {};
-  final Map<String, Map<int, ResultadoAnaliseCaptura>> _resultadosPorLote = {};
+  final Map<String, Map<int, List<ResultadoAnaliseCaptura>>>
+  _resultadosPorLote = {};
   final Set<String> _lotesComRedeMovelPermitida = <String>{};
   final Connectivity _connectivity = Connectivity();
   List<ConnectivityResult> _tiposConexao = const [];
@@ -326,25 +327,30 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
 
     final indicesFalhos = <int>[];
     for (var indice = 0; indice < imagensOriginais.length; indice++) {
-      final resultado = resultados[indice];
-      if (resultado == null ||
-          (!resultado.veioDaApi &&
-              resultado.aviso?.trim().isNotEmpty == true)) {
+      final lista = resultados[indice];
+      if (lista == null || lista.isEmpty || lista.any(_resultadoIndicaFalha)) {
         indicesFalhos.add(indice);
       }
     }
     if (indicesFalhos.isEmpty) return false;
 
     for (final indice in indicesFalhos) {
-      resultados.remove(indice);
+      final listaAnterior = resultados.remove(indice);
       StaAppState.instance.removerSugestaoGlobal('ia-$loteId-$indice');
+      if (listaAnterior != null) {
+        for (var sub = 0; sub < listaAnterior.length; sub++) {
+          StaAppState.instance.removerSugestaoGlobal('ia-$loteId-$indice-$sub');
+        }
+      }
     }
     final imagensFalhas = indicesFalhos
         .map((indice) => imagensOriginais[indice])
         .toList(growable: false);
     _imagensPorLote[loteId] = imagensFalhas;
     _indicesPorLote[loteId] = indicesFalhos;
-    final sucessos = resultados.length;
+    final sucessos = resultados.values
+        .where((lista) => lista.isNotEmpty && !lista.any(_resultadoIndicaFalha))
+        .length;
     _lotes[indiceLote] = lote.copyWith(
       status: StatusLoteCapturas.aguardando,
       resultados: _resultadosOrdenados(loteId),
@@ -411,14 +417,15 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
         );
 
         try {
-          final resultadosAnteriores =
-              _resultadosPorLote[id]?.values.toList(growable: false) ??
-              const <ResultadoAnaliseCaptura>[];
-          final concluidosAnteriores = resultadosAnteriores
-              .where((resultado) => !_resultadoIndicaFalha(resultado))
+          final mapasAnteriores = _resultadosPorLote[id]?.values ?? const [];
+          final concluidosAnteriores = mapasAnteriores
+              .where(
+                (lista) =>
+                    lista.isNotEmpty && !lista.every(_resultadoIndicaFalha),
+              )
               .length;
           final falhasAnteriores =
-              resultadosAnteriores.length - concluidosAnteriores;
+              mapasAnteriores.length - concluidosAnteriores;
           final resultados = await CapturaIaService.instance.analisarImagens(
             imagens: _imagensPorLote[id]!,
             roteiroId: lote.roteiroId,
@@ -451,10 +458,10 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
                 ),
               );
             },
-            aoConcluirImagem: (indice, resultado) {
+            aoConcluirItensImagem: (indice, lista) {
               final indices = _indicesPorLote[id] ?? const <int>[];
               if (indice >= 0 && indice < indices.length) {
-                _receberResultado(id, indices[indice], resultado);
+                _receberResultados(id, indices[indice], lista);
               }
             },
           );
@@ -463,8 +470,10 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
           // que não tenham emitido o callback individual.
           for (var indice = 0; indice < resultados.length; indice++) {
             final indices = _indicesPorLote[id] ?? const <int>[];
-            if (indice < indices.length) {
-              _receberResultado(id, indices[indice], resultados[indice]);
+            if (indice < indices.length &&
+                !(_resultadosPorLote[id]?.containsKey(indices[indice]) ??
+                    false)) {
+              _receberResultados(id, indices[indice], [resultados[indice]]);
             }
           }
 
@@ -472,7 +481,10 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
           if (loteAtual == null) continue;
           final resultadosOrdenados = _resultadosOrdenados(id);
           final concluidos = _resultadosPorLote[id]!.values
-              .where((resultado) => !_resultadoIndicaFalha(resultado))
+              .where(
+                (lista) =>
+                    lista.isNotEmpty && !lista.every(_resultadoIndicaFalha),
+              )
               .length;
           final falhas = loteAtual.totalImagens - concluidos;
           _atualizarLote(
@@ -507,14 +519,20 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
                 processando: 0,
                 concluidos:
                     _resultadosPorLote[id]?.values
-                        .where((resultado) => !_resultadoIndicaFalha(resultado))
+                        .where(
+                          (lista) =>
+                              lista.isNotEmpty &&
+                              !lista.every(_resultadoIndicaFalha),
+                        )
                         .length ??
                     0,
                 falhas:
                     loteAtual.totalImagens -
                     (_resultadosPorLote[id]?.values
                             .where(
-                              (resultado) => !_resultadoIndicaFalha(resultado),
+                              (lista) =>
+                                  lista.isNotEmpty &&
+                                  !lista.every(_resultadoIndicaFalha),
                             )
                             .length ??
                         0),
@@ -537,74 +555,87 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
     }
   }
 
-  void _receberResultado(
+  void _receberResultados(
     String loteId,
     int indice,
-    ResultadoAnaliseCaptura resultado,
+    List<ResultadoAnaliseCaptura> lista,
   ) {
     final lote = lotePorId(loteId);
     if (lote == null || indice < 0 || indice >= lote.totalImagens) return;
 
     final resultados = _resultadosPorLote.putIfAbsent(loteId, () => {});
     if (resultados.containsKey(indice)) return;
-    resultados[indice] = resultado;
+    resultados[indice] = List<ResultadoAnaliseCaptura>.unmodifiable(lista);
 
-    final idItem = resultado.itemSalvoId?.trim().isNotEmpty == true
-        ? resultado.itemSalvoId!.trim()
-        : 'ia-$loteId-$indice';
-    final sugestoesTexto = resultado.sugestoesEndereco.isNotEmpty
-        ? 'Opções encontradas: ${resultado.sugestoesEndereco.join(' | ')}'
-        : '';
-    final comentarioFinal = [
-      if (resultado.comentario.trim().isNotEmpty) resultado.comentario.trim(),
-      if (sugestoesTexto.isNotEmpty) sugestoesTexto,
-    ].join('\n');
-
-    final itemGlobal = ItemRoteiro(
-      id: idItem,
-      // Os itens pertencem à biblioteca pessoal até o usuário os colocar em
-      // um roteiro. O roteiro de origem permanece apenas como contexto do lote.
-      roteiroId: '',
-      categoria: resultado.categoria,
-      nome: resultado.nome,
-      subtitulo: resultado.subtitulo,
-      localNome: resultado.localNome,
-      bairroOuRegiao: resultado.bairroOuRegiao.isNotEmpty
-          ? resultado.bairroOuRegiao
-          : 'A confirmar',
-      endereco: resultado.endereco,
-      latitude: resultado.latitude ?? 0,
-      longitude: resultado.longitude ?? 0,
-      diaPrevisto: 1,
-      horarioInicio: '12:30',
-      duracaoMinutos: 60,
-      precoEstimado: resultado.precoEstimado,
-      moeda: resultado.moeda,
-      precoEmReais:
-          TaxaCambioService.instance.converter(
-            resultado.precoEstimado,
-            resultado.moeda,
-            'BRL',
-          ) ??
-          0,
-      pagoAntecipadamente: false,
-      codigoReserva: '',
-      status: 'Desejado',
-      prioridade: 1,
-      avaliacao: 0,
-      linkExterno: '',
-      tags: [
-        'Digitalizado',
-        lote.origem,
-        resultado.categoria.label,
-        if (resultado.requerRevisao) 'Requer revisão',
-      ],
-      comentario: comentarioFinal,
-    );
-    StaAppState.instance.adicionarSugestaoRecebidaDaIa(itemGlobal);
     final previewBytes = _imagensOriginaisPorLote[loteId]?[indice]?.previewBytes;
-    if (previewBytes != null && previewBytes.isNotEmpty) {
-      unawaited(ImagemReconhecimentoService.instance.salvarParaItem(idItem, previewBytes));
+    for (var subIndice = 0; subIndice < lista.length; subIndice++) {
+      final resultado = lista[subIndice];
+      final idItem = resultado.itemSalvoId?.trim().isNotEmpty == true
+          ? resultado.itemSalvoId!.trim()
+          : (lista.length == 1
+                ? 'ia-$loteId-$indice'
+                : 'ia-$loteId-$indice-$subIndice');
+      final sugestoesTexto = resultado.sugestoesEndereco.isNotEmpty
+          ? 'Opções encontradas: ${resultado.sugestoesEndereco.join(' | ')}'
+          : '';
+      final comentarioFinal = [
+        if (resultado.comentario.trim().isNotEmpty) resultado.comentario.trim(),
+        if (sugestoesTexto.isNotEmpty) sugestoesTexto,
+      ].join('\n');
+
+      final itemGlobal = ItemRoteiro(
+        id: idItem,
+        // Os itens pertencem à biblioteca pessoal até o usuário os colocar em
+        // um roteiro. O roteiro de origem permanece apenas como contexto do lote.
+        roteiroId: '',
+        categoria: resultado.categoria,
+        nome: resultado.nome,
+        subtitulo: resultado.subtitulo,
+        localNome: resultado.localNome,
+        bairroOuRegiao: resultado.bairroOuRegiao.isNotEmpty
+            ? resultado.bairroOuRegiao
+            : 'A confirmar',
+        endereco: resultado.endereco,
+        latitude: resultado.latitude ?? 0,
+        longitude: resultado.longitude ?? 0,
+        diaPrevisto: 1,
+        horarioInicio: '12:30',
+        duracaoMinutos: 60,
+        precoEstimado: resultado.precoEstimado,
+        moeda: resultado.moeda,
+        precoEmReais:
+            TaxaCambioService.instance.converter(
+              resultado.precoEstimado,
+              resultado.moeda,
+              'BRL',
+            ) ??
+            0,
+        pagoAntecipadamente: false,
+        codigoReserva: '',
+        status: 'Desejado',
+        prioridade: 1,
+        avaliacao: 0,
+        linkExterno: '',
+        tags: [
+          'Digitalizado',
+          lote.origem,
+          resultado.categoria.label,
+          if (resultado.requerRevisao) 'Requer revisão',
+        ],
+        comentario: comentarioFinal,
+        estadoLocalizacao: resultado.estadoLocalizacao,
+        fonteLocalizacao: resultado.fonteLocalizacao,
+        sugestoesEndereco: resultado.sugestoesEndereco,
+      );
+      StaAppState.instance.adicionarSugestaoRecebidaDaIa(itemGlobal);
+      if (previewBytes != null && previewBytes.isNotEmpty) {
+        unawaited(
+          ImagemReconhecimentoService.instance.salvarParaItem(
+            idItem,
+            previewBytes,
+          ),
+        );
+      }
     }
 
     _atualizarLote(
@@ -620,7 +651,9 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
     final porIndice = _resultadosPorLote[loteId];
     if (porIndice == null || porIndice.isEmpty) return const [];
     final indices = porIndice.keys.toList()..sort();
-    return indices.map((indice) => porIndice[indice]!).toList(growable: false);
+    return indices
+        .expand((indice) => porIndice[indice]!)
+        .toList(growable: false);
   }
 
   void _atualizarLote(String id, LoteCapturasEmFila atualizado) {

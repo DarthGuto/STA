@@ -1,0 +1,583 @@
+{
+  "versao": "2.2",
+  "descricao": "Régua padrão consolidada cruzando os 20 prints únicos do log sta_ocr_ia_2026-12-10T19-46-19.723458.json com os endereços e coordenadas reais de EnderecosCorretosPorImagem.md.",
+  "criteriosAvaliacao": {
+    "distanciaMaximaMetrosMesmoPredio": 50,
+    "exigirPaisCorreto": true,
+    "regraMultiFilialSemPista": "Quando o print não indicar a unidade/filial, o esperado é listar candidatos plausíveis em 'a_confirmar' sem travar em uma filial errada."
+  },
+  "comoVincularComLog": {
+    "bytesOriginais": "Tamanho exato da imagem selecionada na galeria (determinístico entre execuções, ao contrário do nomeArquivo UUID do iOS).",
+    "ocrMd5": "Primeiros 8 caracteres do MD5 de ocrTexto no log (determinístico no mesmo perfil de resolução maxLado=768).",
+    "arquivoGaleria": "Nome original do arquivo no iPhone (ex: IMG_3577.PNG).",
+    "pistaOcrOuTexto": "Trecho curto visível no print."
+  },
+  "prints": [
+    {
+      "id": "print-01",
+      "ignorarNaAvaliacao": true,
+      "arquivoGaleria": null,
+      "bytesOriginais": 2249353,
+      "ocrMd5": "edbabbc7",
+      "pistaOcrOuTexto": "Bolo da Madre Jundiaí 9 de Julho",
+      "itensEsperados": [
+        {
+          "nome": "Bolo da Madre",
+          "categoria": "Gastronomia",
+          "cidade": "Jundiaí",
+          "paisIso": "BR",
+          "tipoCaso": "filial_especifica",
+          "enderecoRealEsperado": null,
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Teste avulso no Brasil; fora do escopo da régua do Japão."
+        }
+      ]
+    },
+    {
+      "id": "print-02",
+      "ignorarNaAvaliacao": true,
+      "arquivoGaleria": null,
+      "bytesOriginais": 3634678,
+      "ocrMd5": "6dc727f0",
+      "pistaOcrOuTexto": "O Paulistinha Sanduíches",
+      "itensEsperados": [
+        {
+          "nome": "O Paulistinha Sanduíches",
+          "categoria": "Gastronomia",
+          "cidade": "São Paulo",
+          "paisIso": "BR",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": null,
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Teste avulso no Brasil; fora do escopo da régua do Japão."
+        }
+      ]
+    },
+    {
+      "id": "print-03",
+      "arquivoGaleria": "IMG_3600.PNG",
+      "bytesOriginais": 840400,
+      "ocrMd5": "a3b486d2",
+      "pistaOcrOuTexto": "cloutom / Maguroya Kurogin / Kuromonmaru / Matcha 587 / Grenier / Tokito / Kitan Hibiki",
+      "itensEsperados": [
+        {
+          "nome": "Maguroya Kurogin",
+          "categoria": "Gastronomia",
+          "cidade": "Osaka",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "2 Chome-11-1 Nipponbashi, Chuo Ward, Osaka, 542-0073, Japan",
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Google Maps e Apple Maps encontraram o local mesmo sem endereço no print."
+        },
+        {
+          "nome": "Kuromonmaru",
+          "categoria": "Gastronomia",
+          "cidade": "Osaka",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "Osaka, Japan",
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Print só cita o nome do item; sem pista suficiente para cravar endereço exato."
+        },
+        {
+          "nome": "Matcha 587",
+          "categoria": "Gastronomia",
+          "cidade": "Osaka",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "2 Chome-6-9 Nipponbashi, Chuo Ward, Osaka, 542-0073, Japan",
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Google Maps encontrou o local; busca simples no Apple Maps direcionou para lugar errado."
+        },
+        {
+          "nome": "Grenier Patisserie",
+          "categoria": "Gastronomia",
+          "cidade": "Osaka",
+          "paisIso": "JP",
+          "tipoCaso": "multi_filial",
+          "enderecoRealEsperado": "Osaka, Japan",
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Google Maps retornou 2 unidades em Osaka; Apple Maps direcionou para 1 unidade."
+        },
+        {
+          "nome": "Tokito",
+          "categoria": "Gastronomia",
+          "cidade": "Osaka",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "Japan, 〒542-0066 Osaka, Chuo Ward, Kawarayamachi, 1 Chome−2−11 からほりかわらやえん101",
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Apple Maps não encontrou na busca simples, direcionando para área genérica de Osaka."
+        },
+        {
+          "nome": "Kitan Hibiki",
+          "categoria": "Gastronomia",
+          "cidade": "Osaka",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "1 Chome-1-7 Namba, Chuo Ward, Osaka, 542-0076, Japan",
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Google Maps e Apple Maps cravaram o local."
+        }
+      ]
+    },
+    {
+      "id": "print-04",
+      "arquivoGaleria": "IMG_3599.PNG",
+      "bytesOriginais": 3540947,
+      "ocrMd5": "2c9f5fe6",
+      "pistaOcrOuTexto": "garlic bar nyonnyogo",
+      "itensEsperados": [
+        {
+          "nome": "Garlic Bar Nyonnyogo",
+          "categoria": "Gastronomia",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "Japan, 〒150-0047 Tokyo, Shibuya, Kamiyamacho, 7−8 Ｋビル 渋谷1階",
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Google Maps encontrou mesmo sem endereço no print; Apple Maps retornou local errado a ~5h em Sagamihara."
+        }
+      ]
+    },
+    {
+      "id": "print-05",
+      "arquivoGaleria": "IMG_3598.PNG",
+      "bytesOriginais": 2661324,
+      "ocrMd5": "fa94b58d",
+      "pistaOcrOuTexto": "super-garlic pasta",
+      "itensEsperados": [
+        {
+          "nome": "Super Garlic Pasta (Garlic Bar Nyonnyogo)",
+          "categoria": "Gastronomia",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "Japan, 〒150-0047 Tokyo, Shibuya, Kamiyamacho, 7−8 Ｋビル 渋谷1階",
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Prato do mesmo restaurante do IMG_3599.PNG (Garlic Bar Nyonnyogo)."
+        }
+      ]
+    },
+    {
+      "id": "print-06",
+      "arquivoGaleria": "IMG_3596.PNG",
+      "bytesOriginais": 1673447,
+      "ocrMd5": "6815db3b",
+      "pistaOcrOuTexto": "imai.denise / Fujisan Glass / Tajima Glass / Mitsukoshi / Isetan / Takashimaya / Daimaru / Loft / Tokyu Hands / Narita / Haneda / Fa-So-La / Kappabashi",
+      "itensEsperados": [
+        {
+          "nome": "Fujisan Glass (Tajima Glass)",
+          "categoria": "Compras",
+          "cidade": null,
+          "paisIso": "JP",
+          "tipoCaso": "multi_filial",
+          "enderecoRealEsperado": null,
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "O print cita 11 possíveis pontos de venda (Tajima Glass, Mitsukoshi, Isetan, Takashimaya, Daimaru, Loft, Tokyu Hands, Narita, Haneda, Fa-So-La, Kappabashi) sem identificar uma unidade específica."
+        }
+      ]
+    },
+    {
+      "id": "print-07",
+      "arquivoGaleria": "IMG_3595.PNG",
+      "bytesOriginais": 3345105,
+      "ocrMd5": "da5ea47b",
+      "pistaOcrOuTexto": "Meiji Shrine",
+      "itensEsperados": [
+        {
+          "nome": "Meiji Shrine",
+          "categoria": "Ponto de interesse",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "1-1 Yoyogikamizonocho, Shibuya, Tokyo 151-8557, Japan",
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Google Maps e Apple Maps retornaram a localização correta."
+        }
+      ]
+    },
+    {
+      "id": "print-08",
+      "arquivoGaleria": "IMG_3592.PNG",
+      "bytesOriginais": 2903422,
+      "ocrMd5": "d0edb64b",
+      "pistaOcrOuTexto": "ABC-MART",
+      "itensEsperados": [
+        {
+          "nome": "ABC-MART",
+          "categoria": "Compras",
+          "cidade": null,
+          "paisIso": "JP",
+          "tipoCaso": "multi_filial",
+          "enderecoRealEsperado": null,
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Unidade não identificada no print. Google Maps pediu escolha de filial; Apple Maps não retornou resultado compatível."
+        }
+      ]
+    },
+    {
+      "id": "print-09",
+      "arquivoGaleria": "IMG_3591.PNG",
+      "bytesOriginais": 3597041,
+      "ocrMd5": "8ae2f93f",
+      "pistaOcrOuTexto": "HARD OFF Camera Kan",
+      "itensEsperados": [
+        {
+          "nome": "HARD OFF Camera Kan (Kichijoji)",
+          "categoria": "Compras",
+          "cidade": "Musashino",
+          "paisIso": "JP",
+          "tipoCaso": "filial_especifica",
+          "enderecoRealEsperado": "Japan, 〒180-0002 Tokyo, Musashino, Kichijoji Higashicho, 1 Chome−4−27 アソルティ吉祥寺本町 エスト 1F",
+          "coordenadasReais": {
+            "latitude": 35.706788,
+            "longitude": 139.580771
+          },
+          "observacoes": "Coordenadas extraídas do link do Apple Maps."
+        }
+      ]
+    },
+    {
+      "id": "print-10",
+      "arquivoGaleria": "IMG_3590.PNG",
+      "bytesOriginais": 1437762,
+      "ocrMd5": "aa3860f8",
+      "pistaOcrOuTexto": "guiajapao_hami / Don Quijote / Kappabashi Kitchenware Town / Senso-ji",
+      "itensEsperados": [
+        {
+          "nome": "Kappabashi Kitchenware Town",
+          "categoria": "Compras",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "regiao_ou_rua",
+          "enderecoRealEsperado": "3 Chome-18-2 Matsugaya, Taito City, Tokyo 110-0036, Japan",
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Região em Taito, cerca de 10-15 min a pé do Senso-ji; Google e Apple Maps acertaram."
+        }
+      ]
+    },
+    {
+      "id": "print-11",
+      "arquivoGaleria": "IMG_3589.PNG",
+      "bytesOriginais": 2939658,
+      "ocrMd5": "f7d58dbd",
+      "pistaOcrOuTexto": "Hakata Furyu",
+      "itensEsperados": [
+        {
+          "nome": "Hakata Furyu",
+          "categoria": "Gastronomia",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "filial_especifica",
+          "enderecoRealEsperado": "2 Chome-8-8 Dogenzaka, Shibuya, Tokyo 150-0043, Japan",
+          "coordenadasReais": {
+            "latitude": 35.658519,
+            "longitude": 139.698431
+          },
+          "observacoes": "Tonkotsu Ramen Hakata Furyu Shibuya Store; coordenadas extraídas do Apple Maps."
+        }
+      ]
+    },
+    {
+      "id": "print-12",
+      "arquivoGaleria": "IMG_3588.PNG",
+      "bytesOriginais": 3127256,
+      "ocrMd5": "85830c89",
+      "pistaOcrOuTexto": "Menchirashi",
+      "itensEsperados": [
+        {
+          "nome": "Menchirashi",
+          "categoria": "Gastronomia",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "Japan, 〒150-0001 Tokyo, Shibuya, Jingumae, 6 Chome−13−7 1F",
+          "coordenadasReais": {
+            "latitude": 35.666472,
+            "longitude": 139.705146
+          },
+          "observacoes": "Coordenadas extraídas do Apple Maps."
+        }
+      ]
+    },
+    {
+      "id": "print-13",
+      "arquivoGaleria": "IMG_3587.PNG",
+      "bytesOriginais": 2885728,
+      "ocrMd5": "f549a815",
+      "pistaOcrOuTexto": "Cha Cafe Do",
+      "itensEsperados": [
+        {
+          "nome": "Cha Cafe Do",
+          "categoria": "Gastronomia",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "Japan, 〒150-0002 Tokyo, Shibuya, 4 Chome−4−25 ＩＶＹ ＨＡＬＬ",
+          "coordenadasReais": {
+            "latitude": 35.661398,
+            "longitude": 139.711504
+          },
+          "observacoes": "Mesmo local do IMG_3586.PNG; coordenadas extraídas do Apple Maps."
+        }
+      ]
+    },
+    {
+      "id": "print-14",
+      "arquivoGaleria": "IMG_3585.PNG",
+      "bytesOriginais": 3692586,
+      "ocrMd5": "e0f8c99c",
+      "pistaOcrOuTexto": "EDW Yellow",
+      "itensEsperados": [
+        {
+          "nome": "EDW Yellow",
+          "categoria": "Gastronomia",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "filial_especifica",
+          "enderecoRealEsperado": "Japan, 〒150-0042 Tokyo, Shibuya, Udagawacho, 26−5 ビル 育真 B1階",
+          "coordenadasReais": {
+            "latitude": 35.6599483,
+            "longitude": 139.6987621
+          },
+          "observacoes": "IKUSHIN PLAZA (coordenadas do Google Maps); caso de referência para o erro de pinpoint no prédio vizinho (IMG_3801)."
+        }
+      ]
+    },
+    {
+      "id": "print-15",
+      "arquivoGaleria": "IMG_3584.PNG",
+      "bytesOriginais": 3009323,
+      "ocrMd5": "72fa4328",
+      "pistaOcrOuTexto": "Flipper's / 1,650",
+      "itensEsperados": [
+        {
+          "nome": "Flipper's",
+          "categoria": "Gastronomia",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "filial_especifica",
+          "enderecoRealEsperado": "Japan, 〒150-0041 Tokyo, Shibuya, Jinnan, 1 Chome−15−5 1F",
+          "coordenadasReais": {
+            "latitude": 35.6635532,
+            "longitude": 139.6995535
+          },
+          "observacoes": "FLIPPER'S Shibuya (Google Maps: 35.6635532, 139.6995535; Apple Maps: 35.663489, 139.699344)."
+        }
+      ]
+    },
+    {
+      "id": "print-16",
+      "arquivoGaleria": "IMG_3583.PNG",
+      "bytesOriginais": 3529608,
+      "ocrMd5": "e8d4bd2f",
+      "pistaOcrOuTexto": "Loja da Kodak",
+      "itensEsperados": [
+        {
+          "nome": "Loja da Kodak (KODAK Harajuku Store)",
+          "categoria": "Compras",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "Japan, 〒150-0001 Tokyo, Shibuya, Jingumae, 4 Chome−27−6 いちご原宿通りビル",
+          "coordenadasReais": {
+            "latitude": 35.6697212,
+            "longitude": 139.7075627
+          },
+          "observacoes": "Google Maps e Apple Maps apontam para o mesmo endereço (diferença < 1m)."
+        }
+      ]
+    },
+    {
+      "id": "print-17",
+      "arquivoGaleria": "IMG_3581.PNG",
+      "bytesOriginais": 3236584,
+      "ocrMd5": "5657ebd0",
+      "pistaOcrOuTexto": "Mod Tokyo",
+      "itensEsperados": [
+        {
+          "nome": "Mod Tokyo",
+          "categoria": "Experiência",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "Japan, 〒101-0036 Tokyo, Chiyoda City, Kanda Kitanorimonocho, 15番地 Le Nid KANDA 701",
+          "coordenadasReais": {
+            "latitude": 35.692508,
+            "longitude": 139.7734
+          },
+          "observacoes": "Coordenadas extraídas do Apple Maps."
+        }
+      ]
+    },
+    {
+      "id": "print-18",
+      "arquivoGaleria": "IMG_3580.PNG",
+      "bytesOriginais": 2586055,
+      "ocrMd5": "badb359a",
+      "pistaOcrOuTexto": "kabe uranai / 999",
+      "itensEsperados": [
+        {
+          "nome": "Kabe Uranai",
+          "categoria": "Experiência",
+          "cidade": "Tokyo",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "1 Chome-12-24 Shibuya, Tokyo 150-0002, Japan",
+          "coordenadasReais": {
+            "latitude": 35.6601217,
+            "longitude": 139.7031944
+          },
+          "observacoes": "Google Maps: 35.6601217, 139.7031944; Apple Maps: 35.660116, 139.703148. Busca genérica no Apple Maps só mostra o bairro Shibuya."
+        }
+      ]
+    },
+    {
+      "id": "print-19",
+      "arquivoGaleria": "IMG_3578.PNG",
+      "bytesOriginais": 1108498,
+      "ocrMd5": "a6158880",
+      "pistaOcrOuTexto": "unlock_japan_tours / Jyanpara / Sofmap / Geo Mobile",
+      "itensEsperados": [
+        {
+          "nome": "Jyanpara",
+          "categoria": "Compras",
+          "cidade": null,
+          "paisIso": "JP",
+          "tipoCaso": "multi_filial",
+          "enderecoRealEsperado": null,
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Rede de eletrônicos usada no Japão; sem filial específica no print."
+        },
+        {
+          "nome": "Sofmap",
+          "categoria": "Compras",
+          "cidade": null,
+          "paisIso": "JP",
+          "tipoCaso": "multi_filial",
+          "enderecoRealEsperado": null,
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Rede de eletrônicos no Japão; sem filial específica no print."
+        },
+        {
+          "nome": "Geo Mobile",
+          "categoria": "Compras",
+          "cidade": null,
+          "paisIso": "JP",
+          "tipoCaso": "multi_filial",
+          "enderecoRealEsperado": null,
+          "coordenadasReais": {
+            "latitude": null,
+            "longitude": null
+          },
+          "observacoes": "Rede de eletrônicos no Japão; sem filial específica no print."
+        }
+      ]
+    },
+    {
+      "id": "print-20",
+      "arquivoGaleria": "IMG_3577.PNG",
+      "bytesOriginais": 1550606,
+      "ocrMd5": "0d3aeb65",
+      "pistaOcrOuTexto": "Odori Takoyaki / 800",
+      "itensEsperados": [
+        {
+          "nome": "Odori Takoyaki (Odoridako Dotonbori)",
+          "categoria": "Gastronomia",
+          "cidade": "Osaka",
+          "paisIso": "JP",
+          "tipoCaso": "local_unico",
+          "enderecoRealEsperado": "1-7-24 Dotonbori, Chuo-ku, Osaka, Japan",
+          "coordenadasReais": {
+            "latitude": 34.6686526,
+            "longitude": 135.5029246
+          },
+          "observacoes": "Google Maps: 34.6686526, 135.5029246; Apple Maps: 34.668634, 135.502899."
+        }
+      ]
+    }
+  ],
+  "printsExtrasDoGabarito": [
+    {
+      "arquivoGaleria": "IMG_3579.PNG",
+      "nome": "Wangan Drive (wangandrive.official)",
+      "cidade": "Tokyo",
+      "paisIso": "JP",
+      "tipoCaso": "sem_endereco_fixo",
+      "enderecoRealEsperado": null,
+      "observacoes": "Experiência em Tóquio; endereço exato não informado no print."
+    },
+    {
+      "arquivoGaleria": "IMG_3582.PNG",
+      "nome": "Namba Experience",
+      "cidade": "Osaka",
+      "paisIso": "JP",
+      "tipoCaso": "regiao_ou_rua",
+      "enderecoRealEsperado": null,
+      "observacoes": "Região de Namba, Osaka; endereço exato não informado no print."
+    },
+    {
+      "arquivoGaleria": "IMG_3586.PNG",
+      "nome": "Cha Cafe Do (panquecas fofas)",
+      "cidade": "Tokyo",
+      "paisIso": "JP",
+      "tipoCaso": "local_unico",
+      "enderecoRealEsperado": "Japan, 〒150-0002 Tokyo, Shibuya, 4 Chome−4−25 ＩＶＹ ＨＡＬＬ",
+      "coordenadasReais": {
+        "latitude": 35.661398,
+        "longitude": 139.711504
+      },
+      "observacoes": "Mesmo estabelecimento do IMG_3587.PNG (Cha Cafe Do)."
+    }
+  ]
+}
