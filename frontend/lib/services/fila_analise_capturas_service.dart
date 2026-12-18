@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/services/captura_ia_service.dart';
@@ -116,9 +117,11 @@ class LoteCapturasEmFila {
 
 /// Gerencia envios e análises sem depender da tela que os iniciou.
 /// Os resultados são salvos na biblioteca global assim que cada imagem termina.
-class FilaAnaliseCapturasService extends ChangeNotifier {
+class FilaAnaliseCapturasService extends ChangeNotifier
+    with WidgetsBindingObserver {
   FilaAnaliseCapturasService._() {
-    StaAppState.instance.addListener(_reavaliarEnvios);
+    StaAppState.instance.addListener(_aoAlterarEstadoApp);
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_inicializarMonitoramentoRede());
   }
 
@@ -189,6 +192,10 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
       },
     );
 
+    await revalidarConectividadeEEnvios();
+  }
+
+  Future<void> revalidarConectividadeEEnvios() async {
     try {
       final estados = await _connectivity.checkConnectivity();
       _atualizarConectividade(estados);
@@ -197,6 +204,20 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
       _tiposConexao = const [];
       _redeInicializada = true;
       _reavaliarEnvios();
+    }
+  }
+
+  void _aoAlterarEstadoApp() {
+    _reavaliarEnvios();
+    if (_filaIds.isNotEmpty) {
+      unawaited(revalidarConectividadeEEnvios());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _filaIds.isNotEmpty) {
+      unawaited(revalidarConectividadeEEnvios());
     }
   }
 
@@ -244,7 +265,8 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
 
   @override
   void dispose() {
-    StaAppState.instance.removeListener(_reavaliarEnvios);
+    StaAppState.instance.removeListener(_aoAlterarEstadoApp);
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_subscriptionConectividade?.cancel());
     super.dispose();
   }
@@ -300,7 +322,7 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
     _resultadosPorLote[id] = {};
     _filaIds.addLast(id);
     notifyListeners();
-    unawaited(_processarFila());
+    _reavaliarEnvios();
     return id;
   }
 
@@ -624,6 +646,8 @@ class FilaAnaliseCapturasService extends ChangeNotifier {
         ],
         comentario: comentarioFinal,
         estadoLocalizacao: resultado.estadoLocalizacao,
+        enderecoVerificado: resultado.enderecoVerificado,
+        coordenadaPrecisa: resultado.coordenadaPrecisa,
         fonteLocalizacao: resultado.fonteLocalizacao,
         sugestoesEndereco: resultado.sugestoesEndereco,
       );

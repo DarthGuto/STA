@@ -264,6 +264,49 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
     chave.dispose();
   }
 
+  Future<void> _confirmarLimparLogs(DebugIaTelemetryService telemetria) async {
+    final qtd = telemetria.quantidadeRegistros;
+    if (qtd == 0) return;
+    HapticFeedback.mediumImpact();
+
+    final confirmou = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.cardSurface,
+        title: Text(
+          'Limpar logs de OCR e IA?',
+          style: TextStyle(
+            color: AppColors.textDark,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: Text(
+          qtd == 1
+              ? 'Esta ação não pode ser desfeita. O registro coletado será apagado permanentemente.'
+              : 'Esta ação não pode ser desfeita. Todos os $qtd registros coletados serão apagados permanentemente.',
+          style: TextStyle(color: AppColors.textDark),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.activeAction,
+              foregroundColor: AppColors.textDark,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Limpar logs'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || confirmou != true) return;
+    await telemetria.limpar();
+  }
+
   Future<void> _confirmarSaidaDaConta() async {
     HapticFeedback.selectionClick();
 
@@ -2107,8 +2150,10 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
                                                                       .quantidadeRegistros ==
                                                                   0
                                                               ? null
-                                                              : () => telemetria
-                                                                    .limpar(),
+                                                              : () =>
+                                                                    _confirmarLimparLogs(
+                                                                      telemetria,
+                                                                    ),
                                                           child: const Text(
                                                             'Limpar',
                                                           ),

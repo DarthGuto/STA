@@ -16,7 +16,7 @@ class DebugIaTelemetryService extends ChangeNotifier {
   static const bool habilitadoPorBuild = bool.fromEnvironment('STA_DEBUG_IA');
   static const String _chaveAtivo = 'sta_debug_ia_ativo_v1';
   static const String _chaveLogs = 'sta_debug_ia_logs_jsonl_v1';
-  static const int _maxRegistros = 80;
+  static const int _maxRegistros = 500;
   static const int _maxCharsBruto = 24000;
 
   final SharedPreferencesAsync _prefs = SharedPreferencesAsync();

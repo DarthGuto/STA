@@ -44,10 +44,14 @@ foreach (var print in printsAtivos)
         .Where(l => l.BytesOriginais == print.BytesOriginais)
         .OrderBy(l => l.TimestampUtc)
         .ToList();
+    var usouPareamentoPorBytes = logsDoPrint.Count > 0;
+    var poolLogs = usouPareamentoPorBytes
+        ? logsDoPrint
+        : entradasLog.OrderBy(l => l.TimestampUtc).ToList();
 
     foreach (var esperado in print.ItensEsperados)
     {
-        var correspondencias = FiltrarLogsDoItem(logsDoPrint, esperado, print.ItensEsperados.Count);
+        var correspondencias = FiltrarLogsDoItem(poolLogs, esperado, print.ItensEsperados.Count, permitirFallbackErroSemNome: usouPareamentoPorBytes);
         if (correspondencias.Count == 0)
         {
             avaliacoes.Add(new ResultadoItemAvaliado(
@@ -255,7 +259,7 @@ static string ResolverUltimoLog()
     return "sta_ocr_ia.json";
 }
 
-static List<EntradaLog> FiltrarLogsDoItem(List<EntradaLog> logsDoPrint, ItemEsperado esperado, int totalItensPrint)
+static List<EntradaLog> FiltrarLogsDoItem(List<EntradaLog> logsDoPrint, ItemEsperado esperado, int totalItensPrint, bool permitirFallbackErroSemNome = true)
 {
     if (logsDoPrint.Count == 0) return [];
 
@@ -264,19 +268,32 @@ static List<EntradaLog> FiltrarLogsDoItem(List<EntradaLog> logsDoPrint, ItemEspe
 
     var diretos = logsDoPrint.Where(l =>
     {
-        if (l.ResultadoParseado?.Nome is not { Length: > 0 } nomeLog) return false;
-        var normLog = Normalizar(nomeLog);
-        if (normLog == nomeAlvo || nomeAlvo.Contains(normLog) || normLog.Contains(nomeAlvo))
-            return true;
+        if (l.ResultadoParseado?.Nome is { Length: > 0 } nomeLog)
+        {
+            var normLog = Normalizar(nomeLog);
+            if (normLog == nomeAlvo || nomeAlvo.Contains(normLog) || normLog.Contains(nomeAlvo))
+                return true;
 
-        var tokensLog = ExtrairTokensSignificativos(normLog);
-        return tokensAlvo.Count > 0 && tokensLog.Intersect(tokensAlvo).Any();
+            var tokensLog = ExtrairTokensSignificativos(normLog);
+            if (tokensAlvo.Count > 0 && tokensLog.Intersect(tokensAlvo).Any())
+                return true;
+        }
+
+        if (l.IaStatus == "erro" && l.OcrTexto is { Length: > 0 } ocr)
+        {
+            var normOcr = Normalizar(ocr);
+            if (normOcr.Contains(nomeAlvo)) return true;
+            var tokensOcr = ExtrairTokensSignificativos(normOcr);
+            if (tokensAlvo.Count > 0 && tokensOcr.Intersect(tokensAlvo).Any())
+                return true;
+        }
+        return false;
     }).ToList();
 
     if (diretos.Count > 0) return diretos;
 
     // Fallback apenas para print de item único que falhou na IA (iaStatus == "erro")
-    if (totalItensPrint == 1)
+    if (permitirFallbackErroSemNome && totalItensPrint == 1)
     {
         return logsDoPrint.Where(l => l.IaStatus == "erro").ToList();
     }
@@ -529,6 +546,7 @@ record Coordenadas(double? Latitude, double? Longitude);
 record EntradaLog(
     string TimestampUtc,
     long? BytesOriginais,
+    string? OcrTexto,
     string? IaStatus,
     string? Erro,
     ResultadoParseadoLog? ResultadoParseado,

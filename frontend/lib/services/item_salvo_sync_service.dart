@@ -283,6 +283,12 @@ class ItemSalvoSyncService {
       tags: tags.isEmpty ? (itemLocal?.tags ?? const []) : tags,
       comentario: (json['notas'] ?? '').toString(),
       estadoLocalizacao: estadoLoc,
+      enderecoVerificado: manterLocalLoc
+          ? itemLocal.enderecoVerificado
+          : (apiTemCoords || (itemLocal?.enderecoVerificado ?? false)),
+      coordenadaPrecisa: manterLocalLoc
+          ? itemLocal.coordenadaPrecisa
+          : (apiTemCoords || (itemLocal?.coordenadaPrecisa ?? false)),
       fonteLocalizacao: itemLocal?.fonteLocalizacao ?? '',
       sugestoesEndereco: itemLocal?.sugestoesEndereco ?? const [],
       certeza: json['certeza'] == true,

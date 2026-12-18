@@ -128,6 +128,8 @@ import Vision
         let anchorLat = (args["anchorLat"] as? NSNumber)?.doubleValue
         let anchorLng = (args["anchorLng"] as? NSNumber)?.doubleValue
         let category = (args["category"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasBranchHint = (args["hasBranchHint"] as? Bool) ?? true
+        let isChain = (args["isChain"] as? Bool) ?? true
         self?.searchPlaceWithMapKit(
           query: query,
           expectedName: expectedName,
@@ -136,6 +138,8 @@ import Vision
           anchorLat: anchorLat,
           anchorLng: anchorLng,
           category: category,
+          hasBranchHint: hasBranchHint,
+          isChain: isChain,
           result: result
         )
       default:
@@ -281,6 +285,8 @@ import Vision
     anchorLat: Double?,
     anchorLng: Double?,
     category: String?,
+    hasBranchHint: Bool,
+    isChain: Bool = true,
     result: @escaping FlutterResult
   ) {
     resolveAnchor(anchorQuery: anchorQuery, anchorLat: anchorLat, anchorLng: anchorLng) { [weak self] resolved in
@@ -294,7 +300,9 @@ import Vision
           latitude: effectiveAnchor?.latitude,
           longitude: effectiveAnchor?.longitude,
           expectedCountryIso: expectedCountryIso,
-          expectedCategory: category
+          expectedCategory: category,
+          hasBranchHint: hasBranchHint,
+          isChain: isChain
         )
 
         self.executeLayeredMapKitSearch(
@@ -537,6 +545,7 @@ import Vision
       "nameMatched": evaluation.best?.nameMatched ?? false,
       "confident": evaluation.confident,
       "score": evaluation.best?.score ?? 0.0,
+      "multiFilial": evaluation.isMultiBranch,
       "candidates": serializedCandidates,
     ]
     if let reason = evaluation.discardReason {
@@ -758,12 +767,31 @@ struct MapKitAnchorInput {
   let longitude: Double?
   let expectedCountryIso: String?
   let expectedCategory: String?
+  let hasBranchHint: Bool
+  let isChain: Bool
+
+  init(
+    latitude: Double?,
+    longitude: Double?,
+    expectedCountryIso: String?,
+    expectedCategory: String?,
+    hasBranchHint: Bool = true,
+    isChain: Bool = true
+  ) {
+    self.latitude = latitude
+    self.longitude = longitude
+    self.expectedCountryIso = expectedCountryIso
+    self.expectedCategory = expectedCategory
+    self.hasBranchHint = hasBranchHint
+    self.isChain = isChain
+  }
 }
 
 struct MapKitRankedCandidate {
   let index: Int
   let name: String
   let address: String
+  let postalCode: String
   let isoCountryCode: String
   let latitude: Double
   let longitude: Double
@@ -772,6 +800,7 @@ struct MapKitRankedCandidate {
   let distanceKm: Double?
   let nameMatched: Bool
   let hasStreetNumberOrPostal: Bool
+  let incompatibleCategory: Bool
 }
 
 struct MapKitEvaluationResult {
@@ -779,6 +808,21 @@ struct MapKitEvaluationResult {
   let candidates: [MapKitRankedCandidate]
   let confident: Bool
   let discardReason: String?
+  let isMultiBranch: Bool
+
+  init(
+    best: MapKitRankedCandidate?,
+    candidates: [MapKitRankedCandidate],
+    confident: Bool,
+    discardReason: String?,
+    isMultiBranch: Bool = false
+  ) {
+    self.best = best
+    self.candidates = candidates
+    self.confident = confident
+    self.discardReason = discardReason
+    self.isMultiBranch = isMultiBranch
+  }
 }
 
 enum MapKitPlaceScorer {
@@ -840,16 +884,24 @@ enum MapKitPlaceScorer {
         !cand.postalCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
         cand.address.rangeOfCharacter(from: .decimalDigits) != nil
       let catMatches = matchesCategory(expectedCategory: anchor.expectedCategory, poiCategory: cand.pointOfInterestCategory)
+      let incompatibleCat = isIncompatibleCategory(
+        expectedCategory: anchor.expectedCategory,
+        poiCategory: cand.pointOfInterestCategory,
+        candidateName: cand.name,
+        expectedName: expectedName
+      )
 
       let distPenalty = distKm.map { min($0 * 0.02, 1.2) } ?? 0.0
       let addressBonus = hasStreetNumberOrPostal ? 0.15 : 0.0
       let categoryBonus = catMatches ? 0.10 : 0.0
-      let score = sim.similarity * 0.6 - distPenalty + addressBonus + categoryBonus
+      let incompatiblePenalty = incompatibleCat ? 0.40 : 0.0
+      let score = sim.similarity * 0.6 - distPenalty + addressBonus + categoryBonus - incompatiblePenalty
 
       return MapKitRankedCandidate(
         index: cand.index,
         name: cand.name,
         address: cand.address,
+        postalCode: cand.postalCode,
         isoCountryCode: cand.isoCountryCode.uppercased(),
         latitude: cand.latitude,
         longitude: cand.longitude,
@@ -857,7 +909,8 @@ enum MapKitPlaceScorer {
         nameSimilarity: sim.similarity,
         distanceKm: distKm,
         nameMatched: sim.matched,
-        hasStreetNumberOrPostal: hasStreetNumberOrPostal
+        hasStreetNumberOrPostal: hasStreetNumberOrPostal,
+        incompatibleCategory: incompatibleCat
       )
     }
 
@@ -874,16 +927,27 @@ enum MapKitPlaceScorer {
 
     let hasExpectedName = !(expectedName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     let second = ranked.count > 1 ? ranked[1] : nil
-    let marginOk = second == nil || (best.score - second!.score) >= 0.08 || !second!.hasStreetNumberOrPostal
+    let sameClusterAsSecond = second != nil && best.nameMatched && second!.nameMatched && isSamePostalCluster(best, second!)
+    let secondIsSubEntityOfBest = !anchor.isChain && second != nil && best.nameMatched && second!.nameMatched && best.nameSimilarity > second!.nameSimilarity && isSubEntityName(base: best.name, candidate: second!.name)
+    let marginOk = second == nil ||
+      (best.score - second!.score) >= 0.08 ||
+      !second!.hasStreetNumberOrPostal ||
+      sameClusterAsSecond ||
+      secondIsSubEntityOfBest
     let distanceOk = best.distanceKm == nil || best.distanceKm! <= 80.0
+    let multiBranch = anchor.isChain && hasExpectedName && best.nameMatched && hasMultipleDistinctBranches(in: ranked)
 
     var discardReason: String?
     if best.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !best.hasStreetNumberOrPostal {
       discardReason = "sem_numero_ou_cep"
     } else if hasExpectedName && !best.nameMatched {
       discardReason = "nome_divergente"
+    } else if best.incompatibleCategory {
+      discardReason = "categoria_incompativel"
     } else if !distanceOk {
       discardReason = "distancia_acima_limite"
+    } else if multiBranch && !anchor.hasBranchHint {
+      discardReason = "baixa_confianca"
     } else if best.score < 0.45 || !marginOk {
       discardReason = "baixa_confianca"
     }
@@ -893,8 +957,43 @@ enum MapKitPlaceScorer {
       best: best,
       candidates: Array(ranked.prefix(3)),
       confident: confident,
-      discardReason: discardReason
+      discardReason: discardReason,
+      isMultiBranch: multiBranch && !anchor.hasBranchHint
     )
+  }
+
+  private static func normalizedPostalCode(_ raw: String) -> String {
+    return raw.components(separatedBy: CharacterSet.alphanumerics.inverted)
+      .joined()
+      .uppercased()
+  }
+
+  private static func isSamePostalCluster(_ a: MapKitRankedCandidate, _ b: MapKitRankedCandidate) -> Bool {
+    let cepA = normalizedPostalCode(a.postalCode)
+    let cepB = normalizedPostalCode(b.postalCode)
+    guard !cepA.isEmpty, cepA == cepB else { return false }
+    let locA = CLLocation(latitude: a.latitude, longitude: a.longitude)
+    let locB = CLLocation(latitude: b.latitude, longitude: b.longitude)
+    return locA.distance(from: locB) <= 300.0
+  }
+
+  private static func hasMultipleDistinctBranches(in ranked: [MapKitRankedCandidate]) -> Bool {
+    let matching = ranked.filter { $0.nameMatched && $0.hasStreetNumberOrPostal }
+    guard matching.count >= 2 else { return false }
+    var distinct: [MapKitRankedCandidate] = []
+    for cand in matching {
+      let candLoc = CLLocation(latitude: cand.latitude, longitude: cand.longitude)
+      let sameAsExisting = distinct.contains { existing in
+        if isSamePostalCluster(existing, cand) { return true }
+        let existingLoc = CLLocation(latitude: existing.latitude, longitude: existing.longitude)
+        return existingLoc.distance(from: candLoc) <= 300.0
+      }
+      if !sameAsExisting {
+        distinct.append(cand)
+        if distinct.count >= 2 { return true }
+      }
+    }
+    return false
   }
 
   static func computeNameSimilarity(
@@ -913,35 +1012,140 @@ enum MapKitPlaceScorer {
       return (1.0, true)
     }
 
-    let expectedTokens = normExpected
+    let rawTokens = normExpected
       .components(separatedBy: CharacterSet.alphanumerics.inverted)
-      .filter { $0.count >= 3 }
+      .filter { $0.count >= 3 || ($0.count >= 2 && $0.allSatisfy(\.isNumber)) }
     let candidateWords = Set(
       normCandidate
         .components(separatedBy: CharacterSet.alphanumerics.inverted)
         .filter { !$0.isEmpty }
     )
 
-    guard !expectedTokens.isEmpty else {
+    guard !rawTokens.isEmpty else {
       let matched = normCandidate.contains(normExpected) || normExpected.contains(normCandidate)
       return (matched ? 0.7 : 0.0, matched)
     }
 
+    let genericTokens: Set<String> = [
+      "cafe", "coffee", "bar", "pub", "bistro", "restaurant", "restaurante",
+      "ramen", "sushi", "bakery", "shop", "store", "loja", "hotel", "hostel",
+      "ryokan", "market", "mercado", "house", "kitchen", "shrine", "santuario",
+      "temple", "templo", "castle", "castelo", "park", "parque", "museum",
+      "museu", "tower", "torre", "station", "estacao", "bridge", "ponte",
+      "osaka", "tokyo", "toquio", "kyoto", "nagoya", "shibuya", "shinjuku",
+      "ginza", "asakusa", "harajuku", "akihabara", "namba", "dotonbori",
+      "roppongi", "kichijoji", "japan", "japao"
+    ]
+    let placeTypeEquivalents: [String: Set<String>] = [
+      "shrine": ["shrine", "jingu", "jinja", "taisha", "santuario"],
+      "santuario": ["shrine", "jingu", "jinja", "taisha", "santuario"],
+      "temple": ["temple", "templo", "ji", "tera", "dera"],
+      "templo": ["temple", "templo", "ji", "tera", "dera"],
+      "castle": ["castle", "castelo", "jo"],
+      "castelo": ["castle", "castelo", "jo"],
+      "park": ["park", "parque", "koen"],
+      "parque": ["park", "parque", "koen"],
+      "museum": ["museum", "museu", "hakubutsukan"],
+      "museu": ["museum", "museu", "hakubutsukan"],
+      "tower": ["tower", "torre"],
+      "torre": ["tower", "torre"],
+      "station": ["station", "estacao", "eki"],
+      "estacao": ["station", "estacao", "eki"],
+      "market": ["market", "mercado", "ichiba"],
+      "mercado": ["market", "mercado", "ichiba"],
+      "bridge": ["bridge", "ponte", "bashi", "hashi"],
+      "ponte": ["bridge", "ponte", "bashi", "hashi"]
+    ]
+
     var hits = 0
-    for token in expectedTokens {
+    var distinctiveCount = 0
+    var distinctiveHits = 0
+    for token in rawTokens {
+      let isDistinctive = !genericTokens.contains(token)
+      if isDistinctive { distinctiveCount += 1 }
+      var hit: Bool
       if token.count < 4 {
-        if candidateWords.contains(token) {
-          hits += 1
-        }
+        hit = candidateWords.contains(token)
       } else {
-        if candidateWords.contains(token) || normCandidate.contains(token) {
-          hits += 1
-        }
+        hit = candidateWords.contains(token) || normCandidate.contains(token)
+      }
+      if !hit, let equivalents = placeTypeEquivalents[token] {
+        hit = !candidateWords.isDisjoint(with: equivalents)
+      }
+      if hit {
+        hits += 1
+        if isDistinctive { distinctiveHits += 1 }
       }
     }
 
-    let ratio = Double(hits) / Double(expectedTokens.count)
-    return (ratio, hits > 0)
+    if distinctiveCount > 0 && distinctiveHits == 0 {
+      return (0.0, false)
+    }
+
+    let recall = Double(hits) / Double(rawTokens.count)
+    let extraTokens = max(0, candidateWords.count - hits)
+    let extraPenalty = min(Double(extraTokens) * 0.08, 0.30)
+    return (max(0.0, recall - extraPenalty), hits > 0)
+  }
+
+  private static func isSubEntityName(base: String, candidate: String) -> Bool {
+    let locale = Locale(identifier: "en_US_POSIX")
+    let baseWords = Set(
+      base.folding(options: .diacriticInsensitive, locale: locale)
+        .lowercased()
+        .components(separatedBy: CharacterSet.alphanumerics.inverted)
+        .filter { !$0.isEmpty }
+    )
+    let candWords = Set(
+      candidate.folding(options: .diacriticInsensitive, locale: locale)
+        .lowercased()
+        .components(separatedBy: CharacterSet.alphanumerics.inverted)
+        .filter { !$0.isEmpty }
+    )
+    return !baseWords.isEmpty && candWords.count > baseWords.count && baseWords.isSubset(of: candWords)
+  }
+
+  static func isIncompatibleCategory(
+    expectedCategory: String?,
+    poiCategory: String?,
+    candidateName: String,
+    expectedName: String?
+  ) -> Bool {
+    guard let expected = expectedCategory?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+          !expected.isEmpty,
+          expected != "hospedagem" else {
+      return false
+    }
+    let expectedLower = (expectedName ?? "").lowercased()
+    let poi = (poiCategory ?? "").lowercased()
+    let candLower = candidateName.lowercased()
+
+    if !(expectedLower.contains("hotel") || expectedLower.contains("hostel") || expectedLower.contains("ryokan")) {
+      if poi.contains("hotel") ||
+         candLower.range(of: #"\b(hotel|hostel|ryokan)\b"#, options: .regularExpression) != nil {
+        return true
+      }
+    }
+
+    if expected == "atracao" || expected == "experiencia" || expected == "pontodeinteresse" || expected == "compras" {
+      let expectedMentionsFood = expectedLower.range(
+        of: #"\b(restaurant|restaurante|cafe|café|coffee|bar|pub|bistro|bakery|padaria|ramen|sushi|izakaya)\b"#,
+        options: .regularExpression
+      ) != nil
+      if !expectedMentionsFood &&
+         (poi.contains("restaurant") || poi.contains("cafe") || poi.contains("bakery") ||
+          poi.contains("nightlife") || poi.contains("foodmarket") || poi.contains("brewery") ||
+          poi.contains("winery")) {
+        return true
+      }
+      if poi.contains("school") || poi.contains("university") || poi.contains("hospital") ||
+         poi.contains("police") || poi.contains("firestation") || poi.contains("postoffice") ||
+         poi.contains("atm") || poi.contains("bank") || poi.contains("gasstation") ||
+         poi.contains("evcharger") || poi.contains("carrental") || poi.contains("laundry") {
+        return true
+      }
+    }
+    return false
   }
 
   static func matchesCategory(expectedCategory: String?, poiCategory: String?) -> Bool {
@@ -965,7 +1169,8 @@ enum MapKitPlaceScorer {
     case "atracao", "experiencia", "pontodeinteresse":
       return poi.contains("museum") || poi.contains("park") || poi.contains("aquarium") ||
         poi.contains("zoo") || poi.contains("theater") || poi.contains("library") ||
-        poi.contains("marina") || poi.contains("beach") || poi.contains("stadium")
+        poi.contains("marina") || poi.contains("beach") || poi.contains("stadium") ||
+        poi.contains("landmark") || poi.contains("monument")
     default:
       return false
     }

@@ -221,6 +221,8 @@ class StaAppState extends ChangeNotifier {
       'tags': item.tags,
       'comentario': item.comentario,
       'estadoLocalizacao': item.estadoLocalizacao.name,
+      'enderecoVerificado': item.enderecoVerificado,
+      'coordenadaPrecisa': item.coordenadaPrecisa,
       'fonteLocalizacao': item.fonteLocalizacao,
       'sugestoesEndereco': item.sugestoesEndereco,
       'certeza': item.certeza,
@@ -301,6 +303,8 @@ class StaAppState extends ChangeNotifier {
       tags: tags,
       comentario: (json['comentario'] ?? '').toString(),
       estadoLocalizacao: estadoLocalizacao,
+      enderecoVerificado: json['enderecoVerificado'] == true || (lat != 0 || lng != 0),
+      coordenadaPrecisa: json['coordenadaPrecisa'] == true || (json['coordenadaPrecisa'] == null && (lat != 0 || lng != 0)),
       fonteLocalizacao: (json['fonteLocalizacao'] ?? '').toString(),
       sugestoesEndereco: sugestoesEndereco,
       certeza: json['certeza'] == true,
@@ -719,6 +723,16 @@ class StaAppState extends ChangeNotifier {
           : (remoto.localizacaoConfirmada
                 ? remoto.estadoLocalizacao
                 : local.estadoLocalizacao),
+      enderecoVerificado: manterLocalLoc
+          ? local.enderecoVerificado
+          : (remoto.localizacaoConfirmada
+                ? remoto.enderecoVerificado
+                : local.enderecoVerificado),
+      coordenadaPrecisa: manterLocalLoc
+          ? local.coordenadaPrecisa
+          : (remoto.localizacaoConfirmada
+                ? remoto.coordenadaPrecisa
+                : local.coordenadaPrecisa),
       fonteLocalizacao: manterLocalLoc
           ? local.fonteLocalizacao
           : (remoto.fonteLocalizacao.isNotEmpty

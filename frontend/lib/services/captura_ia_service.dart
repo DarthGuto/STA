@@ -35,12 +35,15 @@ class ResultadoAnaliseCaptura {
   final double? latitude;
   final double? longitude;
   final EstadoLocalizacaoItem estadoLocalizacao;
+  final bool enderecoVerificado;
+  final bool coordenadaPrecisa;
   final String fonteLocalizacao;
   final List<String> sugestoesEndereco;
   final String? cidadeHint;
   final String? paisIsoHint;
   final String? localMarcadoHint;
   final String? indicacaoFilialHint;
+  final bool ehRede;
 
   const ResultadoAnaliseCaptura({
     required this.nome,
@@ -64,12 +67,15 @@ class ResultadoAnaliseCaptura {
     this.latitude,
     this.longitude,
     this.estadoLocalizacao = EstadoLocalizacaoItem.aConfirmar,
+    this.enderecoVerificado = false,
+    this.coordenadaPrecisa = false,
     this.fonteLocalizacao = '',
     this.sugestoesEndereco = const [],
     this.cidadeHint,
     this.paisIsoHint,
     this.localMarcadoHint,
     this.indicacaoFilialHint,
+    this.ehRede = false,
   });
 }
 
@@ -211,83 +217,123 @@ class CapturaIaService {
       final resultados = <ResultadoAnaliseCaptura>[];
       var concluidas = 0;
       var falhas = 0;
+      DateTime? ultimaChamadaGemini;
+      var quotaDiariaEsgotada = false;
       for (var indice = 0; indice < imagens.length; indice++) {
         final imagem = imagens[indice];
         _ResultadoByok? analiseByok;
         List<ResultadoAnaliseCaptura> itensBrutos;
-        try {
-          _ResultadoByok tentativa;
-          try {
-            tentativa = await _analisarDiretoNoProvedor(
-              imagem: imagem,
-              config: configuracaoPessoal,
-              chave: chavePessoal!,
+        if (quotaDiariaEsgotada) {
+          falhas++;
+          final ocrFallback = await _extrairOcrParaFallback(imagem);
+          itensBrutos = [
+            _fallbackLocal(
+              nomeArquivo: imagem.nomeArquivo,
+              roteiroId: roteiroId,
               perfil: perfil,
               moeda: moeda,
-              maxLado: 768,
-            );
-          } catch (erro) {
-            if (_ehErroTransitorioProvedor(erro)) {
-              tentativa = await _retentarByokComBackoff(
+              resumoPerfil:
+                  '${perfil.label} · análise direta pelo provedor pessoal',
+              aviso:
+                  'Cota diária gratuita do modelo atingida. Aguarde a renovação ou troque o modelo nas Configurações.',
+              ocrTexto: ocrFallback,
+            ),
+          ];
+        } else {
+          if (configuracaoPessoal.provedor == ProvedorIaPessoal.gemini &&
+              ultimaChamadaGemini != null) {
+            final decorrido = DateTime.now().difference(ultimaChamadaGemini);
+            const intervaloMinimo = Duration(milliseconds: 4200);
+            if (decorrido < intervaloMinimo) {
+              await Future<void>.delayed(intervaloMinimo - decorrido);
+            }
+          }
+          try {
+            _ResultadoByok tentativa;
+            try {
+              ultimaChamadaGemini = DateTime.now();
+              tentativa = await _analisarDiretoNoProvedor(
                 imagem: imagem,
                 config: configuracaoPessoal,
                 chave: chavePessoal!,
                 perfil: perfil,
                 moeda: moeda,
+                maxLado: 768,
               );
-            } else {
-              rethrow;
+            } catch (erro) {
+              if (_ehQuotaDiariaExcedida(erro)) {
+                quotaDiariaEsgotada = true;
+                rethrow;
+              }
+              if (_ehErroTransitorioProvedor(erro)) {
+                tentativa = await _retentarByokComBackoff(
+                  imagem: imagem,
+                  config: configuracaoPessoal,
+                  chave: chavePessoal!,
+                  perfil: perfil,
+                  moeda: moeda,
+                );
+              } else {
+                rethrow;
+              }
             }
-          }
-          if (tentativa.resultados.any((r) => r.requerRevisao)) {
+            if (tentativa.resultados.any((r) => r.requerRevisao)) {
+              try {
+                final retentativa = await _analisarDiretoNoProvedor(
+                  imagem: imagem,
+                  config: configuracaoPessoal,
+                  chave: chavePessoal,
+                  perfil: perfil,
+                  moeda: moeda,
+                  maxLado: 1280,
+                  ehAutoRetry: true,
+                );
+                if (retentativa.resultados.isNotEmpty &&
+                    !retentativa.resultados.any((r) => r.requerRevisao)) {
+                  tentativa = retentativa;
+                }
+              } catch (_) {}
+            }
+            analiseByok = tentativa;
+            itensBrutos = tentativa.resultados;
+          } catch (erro) {
+            if (_ehQuotaDiariaExcedida(erro)) {
+              quotaDiariaEsgotada = true;
+            }
+            // 1 auto-retry silencioso com resolução ampliada apenas em erro não transitório.
             try {
-              final retentativa = await _analisarDiretoNoProvedor(
+              if (quotaDiariaEsgotada || _ehErroTransitorioProvedor(erro)) {
+                rethrow;
+              }
+              final tentativa = await _analisarDiretoNoProvedor(
                 imagem: imagem,
                 config: configuracaoPessoal,
-                chave: chavePessoal,
+                chave: chavePessoal!,
                 perfil: perfil,
                 moeda: moeda,
                 maxLado: 1280,
                 ehAutoRetry: true,
               );
-              if (retentativa.resultados.isNotEmpty &&
-                  !retentativa.resultados.any((r) => r.requerRevisao)) {
-                tentativa = retentativa;
-              }
-            } catch (_) {}
-          }
-          analiseByok = tentativa;
-          itensBrutos = tentativa.resultados;
-        } catch (erro) {
-          // 1 auto-retry silencioso com resolução ampliada apenas em erro não transitório.
-          try {
-            if (_ehErroTransitorioProvedor(erro)) rethrow;
-            final tentativa = await _analisarDiretoNoProvedor(
-              imagem: imagem,
-              config: configuracaoPessoal,
-              chave: chavePessoal!,
-              perfil: perfil,
-              moeda: moeda,
-              maxLado: 1280,
-              ehAutoRetry: true,
-            );
-            analiseByok = tentativa;
-            itensBrutos = tentativa.resultados;
-          } catch (_) {
-            falhas++;
-            final ocrFallback = await _extrairOcrParaFallback(imagem);
-            itensBrutos = [
-              _fallbackLocal(
-                nomeArquivo: imagem.nomeArquivo,
-                roteiroId: roteiroId,
-                perfil: perfil,
-                moeda: moeda,
-                resumoPerfil:
-                    '${perfil.label} · análise direta pelo provedor pessoal',
-                aviso: 'Não foi possível analisar esta imagem no provedor escolhido. Verifique a chave, o modelo e a conexão.',
-                ocrTexto: ocrFallback,
-              ),
-            ];
+              analiseByok = tentativa;
+              itensBrutos = tentativa.resultados;
+            } catch (_) {
+              falhas++;
+              final ocrFallback = await _extrairOcrParaFallback(imagem);
+              itensBrutos = [
+                _fallbackLocal(
+                  nomeArquivo: imagem.nomeArquivo,
+                  roteiroId: roteiroId,
+                  perfil: perfil,
+                  moeda: moeda,
+                  resumoPerfil:
+                      '${perfil.label} · análise direta pelo provedor pessoal',
+                  aviso: quotaDiariaEsgotada
+                      ? 'Cota diária gratuita do modelo atingida. Aguarde a renovação ou troque o modelo nas Configurações.'
+                      : 'Não foi possível analisar esta imagem no provedor escolhido. Verifique a chave, o modelo e a conexão.',
+                  ocrTexto: ocrFallback,
+                ),
+              ];
+            }
           }
         }
 
@@ -335,6 +381,8 @@ class CapturaIaService {
                   'enderecoFinal': resultado.endereco,
                   'bairroOuRegiao': resultado.bairroOuRegiao,
                   'estadoLocalizacao': resultado.estadoLocalizacao.name,
+                  'enderecoVerificado': resultado.enderecoVerificado,
+                  'coordenadaPrecisa': resultado.coordenadaPrecisa,
                   'fonteLocalizacao': resultado.fonteLocalizacao,
                   'precoEstimado': resultado.precoEstimado,
                   'moeda': resultado.moeda,
@@ -715,6 +763,8 @@ class CapturaIaService {
                         'enderecoFinal': resultado.endereco,
                         'bairroOuRegiao': resultado.bairroOuRegiao,
                         'estadoLocalizacao': resultado.estadoLocalizacao.name,
+                        'enderecoVerificado': resultado.enderecoVerificado,
+                        'coordenadaPrecisa': resultado.coordenadaPrecisa,
                         'fonteLocalizacao': resultado.fonteLocalizacao,
                         'precoEstimado': resultado.precoEstimado,
                         'moeda': resultado.moeda,
@@ -813,13 +863,36 @@ class CapturaIaService {
     }
   }
 
+  bool _ehQuotaDiariaExcedida(Object erro) {
+    final raw = erro.toString();
+    final msg = raw.toLowerCase();
+    if (!msg.contains('429') && !msg.contains('resource_exhausted')) {
+      return false;
+    }
+    final match = RegExp(r'\[retryAfter=(\d+)s\]').firstMatch(raw);
+    final seg = match != null ? int.tryParse(match.group(1) ?? '') : null;
+    if (seg != null && seg > 120) return true;
+    return msg.contains('free_tier_requests') ||
+        msg.contains('per_day') ||
+        msg.contains('per day');
+  }
+
   bool _ehErroTransitorioProvedor(Object erro) {
     if (erro is TimeoutException) return true;
+    if (_ehQuotaDiariaExcedida(erro)) return false;
     final msg = erro.toString().toUpperCase();
     return msg.contains('HTTP 503') ||
         msg.contains('HTTP 429') ||
         msg.contains('UNAVAILABLE') ||
         msg.contains('RESOURCE_EXHAUSTED');
+  }
+
+  int? _extrairRetryAfterSegundosErro(Object erro) {
+    final match = RegExp(r'\[retryAfter=(\d+)s\]').firstMatch(erro.toString());
+    if (match == null) return null;
+    final seg = int.tryParse(match.group(1) ?? '');
+    if (seg == null || seg <= 0) return null;
+    return seg.clamp(5, 65);
   }
 
   Future<_ResultadoByok> _retentarByokComBackoff({
@@ -829,9 +902,29 @@ class CapturaIaService {
     required PerfilResolucaoCamera perfil,
     required MoedaPreferida moeda,
   }) async {
-    const atrasos = [Duration(seconds: 2), Duration(seconds: 4)];
+    const atrasos503 = [
+      Duration(seconds: 3),
+      Duration(seconds: 6),
+      Duration(seconds: 12),
+    ];
+    const atrasos429 = [Duration(seconds: 15), Duration(seconds: 30)];
     Object? ultimoErro;
-    for (final atraso in atrasos) {
+    for (var tentativa = 0; tentativa < 3; tentativa++) {
+      final eh429 = ultimoErro != null &&
+          (ultimoErro.toString().contains('HTTP 429') ||
+              ultimoErro.toString().toUpperCase().contains('RESOURCE_EXHAUSTED'));
+      final retrySugerido = ultimoErro != null
+          ? _extrairRetryAfterSegundosErro(ultimoErro)
+          : null;
+      final Duration atraso;
+      if (retrySugerido != null) {
+        atraso = Duration(seconds: retrySugerido + 1);
+      } else if (eh429) {
+        if (tentativa >= atrasos429.length) break;
+        atraso = atrasos429[tentativa];
+      } else {
+        atraso = atrasos503[tentativa];
+      }
       await Future<void>.delayed(atraso);
       try {
         return await _analisarDiretoNoProvedor(
@@ -845,7 +938,9 @@ class CapturaIaService {
         );
       } catch (erro) {
         ultimoErro = erro;
-        if (!_ehErroTransitorioProvedor(erro)) rethrow;
+        if (_ehQuotaDiariaExcedida(erro) || !_ehErroTransitorioProvedor(erro)) {
+          rethrow;
+        }
       }
     }
     throw ultimoErro!;
@@ -917,6 +1012,7 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
         '$endpoint/v1beta/models/${Uri.encodeComponent(modeloNormalizado)}:generateContent',
       );
       headers = {'Content-Type': 'application/json', 'x-goog-api-key': chave};
+      final thinkingConfig = _thinkingConfigGemini(modeloNormalizado);
       payload = {
         'contents': [
           {
@@ -931,6 +1027,7 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
         'generationConfig': {
           'temperature': 0.1,
           'responseMimeType': 'application/json',
+          if (thinkingConfig != null) 'thinkingConfig': thinkingConfig,
         },
       };
     } else {
@@ -985,10 +1082,14 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
             ? resposta.body.substring(0, 1000)
             : resposta.body;
         final detalhe = _extrairDetalheErroProvedor(resposta.body);
+        final retrySeg = resposta.statusCode == 429
+            ? _extrairRetryDelayProvedor(resposta.body)
+            : null;
+        final sufixoRetry = retrySeg != null ? ' [retryAfter=${retrySeg}s]' : '';
         throw StateError(
           detalhe == null
-              ? 'Provedor de IA retornou HTTP ${resposta.statusCode}.'
-              : 'Provedor de IA retornou HTTP ${resposta.statusCode}: $detalhe',
+              ? 'Provedor de IA retornou HTTP ${resposta.statusCode}.$sufixoRetry'
+              : 'Provedor de IA retornou HTTP ${resposta.statusCode}: $detalhe$sufixoRetry',
         );
       }
       final root = jsonDecode(resposta.body);
@@ -996,7 +1097,7 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
           ? _lerTextoGemini(root)
           : _lerTextoOpenAi(root);
       textoBrutoResposta = texto;
-      final extraido = jsonDecode(texto);
+      final extraido = _decodificarJsonIaComSaneamento(texto);
       final lista = extraido is List
           ? extraido
           : extraido is Map
@@ -1066,6 +1167,7 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
             paisIsoHint: paisIso,
             localMarcadoHint: localMarcado,
             indicacaoFilialHint: indicacaoFilial,
+            ehRede: tipo == 'rede',
           ),
         );
       }
@@ -1107,6 +1209,37 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
       );
       rethrow;
     }
+  }
+
+  Map<String, dynamic>? _thinkingConfigGemini(String modeloNormalizado) {
+    final lower = modeloNormalizado.toLowerCase();
+    if (lower.startsWith('gemini-2.5')) {
+      return const {'thinkingBudget': 0};
+    }
+    if (lower.startsWith('gemini-3')) {
+      if (lower.contains('flash')) {
+        return const {'thinkingLevel': 'MINIMAL'};
+      }
+      return const {'thinkingLevel': 'LOW'};
+    }
+    if (lower.startsWith('gemini-4')) {
+      return const {'thinkingLevel': 'LOW'};
+    }
+    return null;
+  }
+
+  int? _extrairRetryDelayProvedor(String body) {
+    final mDelay = RegExp(r'"retryDelay"\s*:\s*"(\d+)(?:\.\d+)?s"')
+        .firstMatch(body);
+    if (mDelay != null) {
+      return int.tryParse(mDelay.group(1) ?? '');
+    }
+    final mMsg = RegExp(r'retry in\s+(\d+)(?:\.\d+)?\s*s', caseSensitive: false)
+        .firstMatch(body);
+    if (mMsg != null) {
+      return int.tryParse(mMsg.group(1) ?? '');
+    }
+    return null;
   }
 
   String? _extrairDetalheErroProvedor(String body) {
@@ -1233,23 +1366,51 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
       combinado:
           '$nome ${resultado.subtitulo} ${resultado.comentario} ${ocrTexto ?? ''}',
     );
-    final filialHint = resultado.indicacaoFilialHint;
+    final filialHintRaw = resultado.indicacaoFilialHint?.trim();
+    final filialHint =
+        (filialHintRaw != null &&
+            filialHintRaw.isNotEmpty &&
+            !_ehPistaDeAndar(filialHintRaw))
+        ? filialHintRaw
+        : null;
+    final nomeLimpo = _limparConsultaMapa(nome);
     final nomeComFilial =
         (filialHint != null &&
-            filialHint.isNotEmpty &&
-            !nome.toLowerCase().contains(filialHint.toLowerCase()))
-        ? '$nome $filialHint'
-        : nome;
+            !nomeLimpo.toLowerCase().contains(filialHint.toLowerCase()))
+        ? '$nomeLimpo $filialHint'
+        : nomeLimpo;
+    final hasBranchHint =
+        filialHint != null ||
+        !ehPlaceholder ||
+        (_limparCampoTexto(resultado.localMarcadoHint) != null) ||
+        _cidadeTemBairroOuRegiao(resultado.cidadeHint);
+    if (ancora.origem == 'sem_ancora' && expectedCountryIso == null) {
+      return (
+        resultado: resultado,
+        telemetria: {
+          'status': 'sem_resultado_util',
+          'motivo': 'sem_ancora_geografica',
+          'consulta': nomeLimpo,
+          'ancoraOrigem': ancora.origem,
+          'enderecoAntes': enderecoAtual,
+        },
+      );
+    }
+    final enderecoParaMapa = ehPlaceholder
+        ? enderecoAtual
+        : _sanitizarEnderecoParaMapa(enderecoAtual);
     final consulta = ehPlaceholder
-        ? (ancora.query != null ? '$nomeComFilial, ${ancora.query}' : nomeComFilial)
-        : '$nomeComFilial, $enderecoAtual';
+        ? _montarConsultaComAncora(nomeComFilial, ancora.query)
+        : '$nomeComFilial, $enderecoParaMapa';
     final sw = Stopwatch()..start();
 
-    try {
-      final res = await const MethodChannel('sta/geocoder')
+    Future<Map<String, dynamic>?> buscarMapKit(String queryBusca) {
+      return const MethodChannel('sta/geocoder')
           .invokeMapMethod<String, dynamic>('searchPlace', {
-            'query': consulta,
-            'name': nome,
+            'query': queryBusca,
+            'name': nomeLimpo,
+            'hasBranchHint': hasBranchHint,
+            'isChain': resultado.ehRede,
             if (expectedCountryIso != null)
               'expectedCountryIso': expectedCountryIso,
             if (ancora.query != null) 'anchorQuery': ancora.query,
@@ -1257,15 +1418,76 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
             if (ancora.lng != null) 'anchorLng': ancora.lng,
             'category': resultado.categoria.name,
           })
-          .timeout(const Duration(seconds: 4));
+          .timeout(const Duration(seconds: 6));
+    }
+
+    var consultaEfetiva = consulta;
+    try {
+      var res = await buscarMapKit(consultaEfetiva);
+      final motivoInicial = res?['discardReason']?.toString().trim();
+      final precisaFallbackCompacto =
+          res == null ||
+          (res['confident'] != true &&
+              (motivoInicial == 'distancia_acima_limite' ||
+                  motivoInicial == 'sem_resultados' ||
+                  motivoInicial == 'sem_numero_ou_cep' ||
+                  (!ehPlaceholder && motivoInicial == 'baixa_confianca')));
+      if (precisaFallbackCompacto) {
+        final ancoraLimpaFallback = ehPlaceholder
+            ? ancora.query
+            : _extrairRegiaoEndereco(enderecoParaMapa);
+        final consultaCompacta = _montarConsultaCompacta(
+              nomeLimpo: nomeLimpo,
+              filialHint: filialHint,
+              anchorQuery: ancoraLimpaFallback,
+            ) ??
+            (!ehPlaceholder && ancoraLimpaFallback != null
+                ? _montarConsultaComAncora(nomeComFilial, ancoraLimpaFallback)
+                : null);
+        if (consultaCompacta != null && consultaCompacta != consultaEfetiva) {
+          final fallbackRes = await buscarMapKit(consultaCompacta);
+          if (fallbackRes != null &&
+              (fallbackRes['confident'] == true ||
+                  res == null ||
+                  (motivoInicial == 'distancia_acima_limite' &&
+                      fallbackRes['discardReason']?.toString().trim() !=
+                          'distancia_acima_limite'))) {
+            res = fallbackRes;
+            consultaEfetiva = consultaCompacta;
+          }
+        }
+      }
 
       if (res == null) {
+        if (!ehPlaceholder && _pareceEnderecoLiteral(enderecoAtual)) {
+          final literalConfirmado = _confirmarEnderecoLiteralSemPino(
+            resultado,
+            enderecoAtual,
+          );
+          return (
+            resultado: literalConfirmado,
+            telemetria: {
+              'status': 'enriquecido',
+              'motivo': 'endereco_literal_sem_pino',
+              'consulta': consultaEfetiva,
+              'ancoraOrigem': ancora.origem,
+              if (expectedCountryIso != null)
+                'expectedCountryIso': expectedCountryIso,
+              'enderecoAntes': enderecoAtual,
+              'enderecoDepois': enderecoAtual,
+              'enderecoVerificado': true,
+              'coordenadaPrecisa': false,
+              'fonteLocalizacao': 'imagem_literal',
+              'duracaoMs': sw.elapsedMilliseconds,
+            },
+          );
+        }
         return (
           resultado: resultado,
           telemetria: {
             'status': 'sem_resultado_util',
             'motivo': 'sem_resultados',
-            'consulta': consulta,
+            'consulta': consultaEfetiva,
             'ancoraOrigem': ancora.origem,
             if (expectedCountryIso != null)
               'expectedCountryIso': expectedCountryIso,
@@ -1291,23 +1513,40 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
                 .toList(growable: false)
           : const <Map<String, dynamic>>[];
 
-      if (!confident) {
+      final bloqueadoPorRedeSemFilial = confident && resultado.ehRede && !hasBranchHint;
+      if (!confident || bloqueadoPorRedeSemFilial) {
+        final motivoEfetivo =
+            bloqueadoPorRedeSemFilial ? 'rede_sem_filial' : discardReason;
         final opcoesValidas = candidates
-            .where(
-              (c) =>
-                  c['hasStreetNumberOrPostal'] == true &&
-                  (c['address'] ?? '').toString().trim().isNotEmpty,
-            )
+            .where((c) {
+              if (c['hasStreetNumberOrPostal'] != true) return false;
+              if ((c['address'] ?? '').toString().trim().isEmpty) return false;
+              final cIso =
+                  (c['isoCountryCode'] ?? '').toString().trim().toUpperCase();
+              if (expectedCountryIso != null &&
+                  cIso.isNotEmpty &&
+                  cIso != expectedCountryIso) {
+                return false;
+              }
+              return true;
+            })
             .map((c) {
               final cNome = (c['name'] ?? '').toString().trim();
               final cEnd = (c['address'] ?? '').toString().trim();
               return cNome.isNotEmpty ? '$cNome — $cEnd' : cEnd;
             })
-            .toList(growable: false);
+            .toList();
+        if (opcoesValidas.isEmpty &&
+            bloqueadoPorRedeSemFilial &&
+            enderecoMapKit.isNotEmpty) {
+          opcoesValidas.add(
+            nomeMapKit.isNotEmpty ? '$nomeMapKit — $enderecoMapKit' : enderecoMapKit,
+          );
+        }
 
         if (opcoesValidas.isNotEmpty &&
-            (discardReason == 'baixa_confianca' ||
-                discardReason == 'distancia_acima_limite')) {
+            (motivoEfetivo == 'baixa_confianca' ||
+                motivoEfetivo == 'rede_sem_filial')) {
           final comRevisao = ResultadoAnaliseCaptura(
             nome: resultado.nome,
             categoria: resultado.categoria,
@@ -1335,13 +1574,42 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
             resultado: comRevisao,
             telemetria: {
               'status': 'baixa_confianca',
-              'motivo': discardReason,
-              'consulta': consulta,
+              'motivo': motivoEfetivo,
+              'consulta': consultaEfetiva,
               'ancoraOrigem': ancora.origem,
               if (expectedCountryIso != null)
                 'expectedCountryIso': expectedCountryIso,
               'enderecoAntes': enderecoAtual,
               'candidatos': opcoesValidas,
+              if (res['multiFilial'] == true || bloqueadoPorRedeSemFilial)
+                'multiFilial': true,
+              'duracaoMs': sw.elapsedMilliseconds,
+            },
+          );
+        }
+
+        if (!ehPlaceholder && _pareceEnderecoLiteral(enderecoAtual)) {
+          final literalConfirmado = _confirmarEnderecoLiteralSemPino(
+            resultado,
+            enderecoAtual,
+          );
+          return (
+            resultado: literalConfirmado,
+            telemetria: {
+              'status': 'enriquecido',
+              'motivo': 'endereco_literal_sem_pino',
+              'consulta': consultaEfetiva,
+              'ancoraOrigem': ancora.origem,
+              if (expectedCountryIso != null)
+                'expectedCountryIso': expectedCountryIso,
+              'enderecoAntes': enderecoAtual,
+              'enderecoDepois': enderecoAtual,
+              if (enderecoMapKit.isNotEmpty) 'enderecoRetornado': enderecoMapKit,
+              if (nomeMapKit.isNotEmpty) 'nomeRetornado': nomeMapKit,
+              if (isoPais.isNotEmpty) 'isoPaisRetornado': isoPais,
+              'enderecoVerificado': true,
+              'coordenadaPrecisa': false,
+              'fonteLocalizacao': 'imagem_literal',
               'duracaoMs': sw.elapsedMilliseconds,
             },
           );
@@ -1352,7 +1620,7 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
           telemetria: {
             'status': 'sem_resultado_util',
             'motivo': discardReason ?? 'baixa_confianca',
-            'consulta': consulta,
+            'consulta': consultaEfetiva,
             'ancoraOrigem': ancora.origem,
             if (expectedCountryIso != null)
               'expectedCountryIso': expectedCountryIso,
@@ -1360,6 +1628,7 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
             'enderecoRetornado': enderecoMapKit,
             if (nomeMapKit.isNotEmpty) 'nomeRetornado': nomeMapKit,
             if (isoPais.isNotEmpty) 'isoPaisRetornado': isoPais,
+            if (res['multiFilial'] == true) 'multiFilial': true,
             'duracaoMs': sw.elapsedMilliseconds,
           },
         );
@@ -1371,6 +1640,8 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
           (lat != 0 || lng != 0) &&
           lat.isFinite &&
           lng.isFinite;
+      final enderecoVerificado = coordsValidas || enderecoMapKit.isNotEmpty;
+      final coordenadaPrecisa = coordsValidas;
       final enriquecido = ResultadoAnaliseCaptura(
         nome: resultado.nome,
         categoria: resultado.categoria,
@@ -1399,13 +1670,15 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
         estadoLocalizacao: coordsValidas
             ? EstadoLocalizacaoItem.confirmadoPorEvidencia
             : EstadoLocalizacaoItem.aConfirmar,
+        enderecoVerificado: enderecoVerificado,
+        coordenadaPrecisa: coordenadaPrecisa,
         fonteLocalizacao: coordsValidas ? 'mapkit' : '',
       );
       return (
         resultado: enriquecido,
         telemetria: {
           'status': 'enriquecido',
-          'consulta': consulta,
+          'consulta': consultaEfetiva,
           'ancoraOrigem': ancora.origem,
           if (expectedCountryIso != null)
             'expectedCountryIso': expectedCountryIso,
@@ -1414,6 +1687,8 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
           if (nomeMapKit.isNotEmpty) 'nomeRetornado': nomeMapKit,
           if (isoPais.isNotEmpty) 'isoPaisRetornado': isoPais,
           if (res['score'] != null) 'score': res['score'],
+          'enderecoVerificado': enderecoVerificado,
+          'coordenadaPrecisa': coordenadaPrecisa,
           'duracaoMs': sw.elapsedMilliseconds,
         },
       );
@@ -1422,7 +1697,7 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
         resultado: resultado,
         telemetria: {
           'status': 'erro',
-          'consulta': consulta,
+          'consulta': consultaEfetiva,
           'ancoraOrigem': ancora.origem,
           'enderecoAntes': enderecoAtual,
           'duracaoMs': sw.elapsedMilliseconds,
@@ -1468,34 +1743,43 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
     }
 
     // 2. Centro dos outros lugares já resolvidos no mesmo dia do roteiro
-    final coordsDia = <({double lat, double lng})>[
-      if (roteiro != null)
-        for (final item in roteiro.itens)
-          if (item.diaPrevisto == diaPrevisto &&
-              (item.latitude != 0 || item.longitude != 0))
-            (lat: item.latitude, lng: item.longitude),
-      if (batchCoords != null) ...batchCoords,
-    ];
-    if (coordsDia.isNotEmpty) {
-      var somaLat = 0.0;
-      var somaLng = 0.0;
-      for (final c in coordsDia) {
-        somaLat += c.lat;
-        somaLng += c.lng;
+    if (destinoValido != null) {
+      final coordsDia = <({double lat, double lng})>[
+        if (roteiro != null)
+          for (final item in roteiro.itens)
+            if (item.diaPrevisto == diaPrevisto &&
+                (item.latitude != 0 || item.longitude != 0))
+              (lat: item.latitude, lng: item.longitude),
+        if (batchCoords != null) ...batchCoords,
+      ];
+      if (coordsDia.isNotEmpty) {
+        var somaLat = 0.0;
+        var somaLng = 0.0;
+        for (final c in coordsDia) {
+          somaLat += c.lat;
+          somaLng += c.lng;
+        }
+        return (
+          query: destinoValido,
+          lat: somaLat / coordsDia.length,
+          lng: somaLng / coordsDia.length,
+          origem: 'centro_dia_roteiro',
+          destinoRoteiro: destinoValido,
+        );
       }
-      return (
-        query: destinoValido,
-        lat: somaLat / coordsDia.length,
-        lng: somaLng / coordsDia.length,
-        origem: 'centro_dia_roteiro',
-        destinoRoteiro: destinoValido,
-      );
     }
 
     // 3. Destino do roteiro
     if (destinoValido != null) {
+      final ehMultiCidade = RegExp(
+        r'[/,;]|(?:\s+e\s+)',
+        caseSensitive: false,
+      ).hasMatch(destinoValido);
+      final queryDestino = ehMultiCidade
+          ? (_paisDoDestino(destinoValido) ?? destinoValido)
+          : destinoValido;
       return (
-        query: destinoValido,
+        query: queryDestino,
         lat: null,
         lng: null,
         origem: 'destino_roteiro',
@@ -1510,6 +1794,192 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
       origem: 'sem_ancora',
       destinoRoteiro: null,
     );
+  }
+
+  String _limparConsultaMapa(String texto) {
+    var limpo = texto.replaceAllMapped(
+      RegExp(r'\(([^)]*)\)'),
+      (m) => ' ${m.group(1) ?? ''} ',
+    );
+    limpo = limpo.replaceFirst(
+      RegExp(
+        r'^(?:loja\s+(?:da|de|do)|restaurante|caf[ée]|bar|mercado)\s+(?=\S)',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    limpo = limpo.replaceAll(
+      RegExp(r'\s+(?:em|no|na)\s+(?=[A-Z\u00C0-\u00FF])'),
+      ' ',
+    );
+    limpo = limpo.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return limpo.isEmpty ? texto.trim() : limpo;
+  }
+
+  bool _cidadeTemBairroOuRegiao(String? cidade) {
+    final limpo = _limparCampoTexto(cidade);
+    if (limpo == null || !limpo.contains(',')) return false;
+    final partes = limpo
+        .split(',')
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList(growable: false);
+    if (partes.length < 2) return false;
+    return partes.every((p) => p.length > 2);
+  }
+
+  bool _ehPistaDeAndar(String texto) {
+    return RegExp(
+      r'^(?:[bB]?\d{1,2}\s*[fF]|[bB]\d{1,2}|\d{1,2}(?:st|nd|rd|th|º|°)?\s*(?:floor|andar|piso)|(?:floor|andar|piso)\s*\d{1,2}|subsolo|basement|mezzanine|mezanino)$',
+      caseSensitive: false,
+    ).hasMatch(texto.trim());
+  }
+
+  String _montarConsultaComAncora(String nomeComFilial, String? anchorQuery) {
+    if (anchorQuery == null || anchorQuery.trim().isEmpty) {
+      return nomeComFilial;
+    }
+    final partesAncora = anchorQuery
+        .split(',')
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (partesAncora.isEmpty) return nomeComFilial;
+    final primeiraParte = partesAncora.first;
+    final nomeLower = nomeComFilial.toLowerCase();
+    final primeiraLower = primeiraParte.toLowerCase();
+    final jaTerminaComPrimeira =
+        nomeLower == primeiraLower || nomeLower.endsWith(' $primeiraLower');
+    final restante = jaTerminaComPrimeira
+        ? partesAncora.skip(1).join(', ')
+        : anchorQuery.trim();
+    return restante.isNotEmpty ? '$nomeComFilial, $restante' : nomeComFilial;
+  }
+
+  String _sanitizarEnderecoParaMapa(String endereco) {
+    final tokensLimpos = endereco
+        .split(RegExp(r'\s+'))
+        .where((t) {
+          if (t.isEmpty) return false;
+          if (RegExp(r'[\u0400-\u04FF\\«»—]').hasMatch(t)) return false;
+          return true;
+        })
+        .join(' ')
+        .replaceAll(RegExp(r'\s*,\s*'), ', ')
+        .replaceAll(RegExp(r'(,\s*){2,}'), ', ')
+        .replaceAll(RegExp(r'^[,\s]+|[,\s]+$'), '')
+        .trim();
+    return tokensLimpos.isNotEmpty ? tokensLimpos : endereco.trim();
+  }
+
+  String? _extrairRegiaoEndereco(String endereco) {
+    final partes = endereco
+        .split(',')
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList(growable: false);
+    if (partes.length < 2) return null;
+    return partes.skip(partes.length > 2 ? partes.length - 2 : 1).join(', ');
+  }
+
+  String? _montarConsultaCompacta({
+    required String nomeLimpo,
+    required String? filialHint,
+    required String? anchorQuery,
+  }) {
+    final palavras = nomeLimpo
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList(growable: false);
+    if (palavras.length < 4) return null;
+    final baseCompacta = palavras.take(2).join(' ');
+    final nomeCompacto =
+        (filialHint != null &&
+            !baseCompacta.toLowerCase().contains(filialHint.toLowerCase()))
+        ? '$baseCompacta $filialHint'
+        : baseCompacta;
+    return _montarConsultaComAncora(nomeCompacto, anchorQuery);
+  }
+
+  bool _pareceEnderecoLiteral(String endereco) {
+    final limpo = endereco.trim();
+    if (limpo.isEmpty) return false;
+    final lower = limpo.toLowerCase();
+    if (lower == 'a confirmar' ||
+        lower == 'a identificar' ||
+        lower == 'null') {
+      return false;
+    }
+    return RegExp(
+          r'(\d+|chome|chōme|丁目|番|号|\bst\b|\bstreet\b|\bave\b|\broad\b|\brua\b|\bav\b|〒)',
+          caseSensitive: false,
+        ).hasMatch(limpo) ||
+        limpo.contains(',');
+  }
+
+  ResultadoAnaliseCaptura _confirmarEnderecoLiteralSemPino(
+    ResultadoAnaliseCaptura resultado,
+    String enderecoLiteral,
+  ) {
+    return ResultadoAnaliseCaptura(
+      nome: resultado.nome,
+      categoria: resultado.categoria,
+      subtitulo: resultado.subtitulo,
+      localNome: resultado.localNome,
+      bairroOuRegiao: resultado.bairroOuRegiao.isNotEmpty
+          ? resultado.bairroOuRegiao
+          : enderecoLiteral,
+      endereco: enderecoLiteral,
+      precoEstimado: resultado.precoEstimado,
+      moeda: resultado.moeda,
+      comentario: resultado.comentario,
+      resumoPerfilAplicado: resultado.resumoPerfilAplicado,
+      veioDaApi: resultado.veioDaApi,
+      modeloEfetivo: resultado.modeloEfetivo,
+      tempoMs: resultado.tempoMs,
+      aviso: resultado.aviso,
+      requerRevisao: resultado.requerRevisao,
+      motivoRevisao: resultado.motivoRevisao,
+      completudeDados: resultado.completudeDados,
+      itemSalvoId: resultado.itemSalvoId,
+      latitude: null,
+      longitude: null,
+      estadoLocalizacao: EstadoLocalizacaoItem.confirmadoPorEvidencia,
+      enderecoVerificado: true,
+      coordenadaPrecisa: false,
+      fonteLocalizacao: 'imagem_literal',
+      sugestoesEndereco: resultado.sugestoesEndereco,
+      cidadeHint: resultado.cidadeHint,
+      paisIsoHint: resultado.paisIsoHint,
+      localMarcadoHint: resultado.localMarcadoHint,
+      indicacaoFilialHint: resultado.indicacaoFilialHint,
+      ehRede: resultado.ehRede,
+    );
+  }
+
+  String? _paisDoDestino(String destino) {
+    switch (_detectarIsoNoTexto(destino)) {
+      case 'JP':
+        return 'Japan';
+      case 'BR':
+        return 'Brazil';
+      case 'KR':
+        return 'South Korea';
+      case 'FR':
+        return 'France';
+      case 'GB':
+        return 'UK';
+      case 'US':
+        return 'USA';
+      case 'PT':
+        return 'Portugal';
+      case 'ES':
+        return 'Spain';
+      case 'IT':
+        return 'Italy';
+      default:
+        return null;
+    }
   }
 
   String? _limparCampoTexto(dynamic valor) {
@@ -1560,19 +2030,7 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
     return partes.join(', ');
   }
 
-  String? _inferirIsoPais({
-    String? paisIsoIa,
-    required String? enderecoAtual,
-    required String? dicaGeografica,
-    required String? destinoRoteiro,
-    required String combinado,
-  }) {
-    final isoIa = paisIsoIa?.trim().toUpperCase();
-    if (isoIa != null && RegExp(r'^[A-Z]{2}$').hasMatch(isoIa)) {
-      return isoIa;
-    }
-    final texto =
-        '${enderecoAtual ?? ''} ${dicaGeografica ?? ''} ${destinoRoteiro ?? ''} $combinado';
+  String? _detectarIsoNoTexto(String texto) {
     final lower = texto.toLowerCase();
     if (RegExp(r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF¥￥]').hasMatch(texto) ||
         RegExp(r'\b(japan|jap[ãa]o|tokyo|t[óo]quio|osaka|kyoto|quioto|shibuya|shinjuku|namba|asakusa|ginza|harajuku|akihabara|kichijoji)\b').hasMatch(lower)) {
@@ -1590,6 +2048,30 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
     if (RegExp(r'\b(portugal|lisbon|lisboa)\b').hasMatch(lower)) return 'PT';
     if (RegExp(r'\b(spain|madrid)\b').hasMatch(lower)) return 'ES';
     if (RegExp(r'\b(italy|rome|roma)\b').hasMatch(lower)) return 'IT';
+    return null;
+  }
+
+  String? _inferirIsoPais({
+    String? paisIsoIa,
+    required String? enderecoAtual,
+    required String? dicaGeografica,
+    required String? destinoRoteiro,
+    required String combinado,
+  }) {
+    final isoEvidenciaImagem = _detectarIsoNoTexto(
+      '${enderecoAtual ?? ''} ${dicaGeografica ?? ''} $combinado',
+    );
+    if (isoEvidenciaImagem != null) {
+      return isoEvidenciaImagem;
+    }
+    final isoDestino = _detectarIsoNoTexto(destinoRoteiro ?? '');
+    if (isoDestino != null) {
+      return isoDestino;
+    }
+    final isoIa = paisIsoIa?.trim().toUpperCase();
+    if (isoIa != null && RegExp(r'^[A-Z]{2}$').hasMatch(isoIa)) {
+      return isoIa;
+    }
     return null;
   }
 
@@ -1658,6 +2140,18 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
 
 
 
+
+  dynamic _decodificarJsonIaComSaneamento(String texto) {
+    try {
+      return jsonDecode(texto);
+    } on FormatException {
+      final sanitizado = texto.replaceAllMapped(
+        RegExp(r'\\(["\\/bfnrt]|u[0-9a-fA-F]{4})|\\'),
+        (m) => m.group(1) != null ? m.group(0)! : r'\\',
+      );
+      return jsonDecode(sanitizado);
+    }
+  }
 
   String _lerTextoGemini(dynamic resposta) {
     if (resposta is! Map)
@@ -1812,6 +2306,7 @@ Analise esta imagem de viagem e extraia TODOS os lugares, restaurantes, experiê
         paisIsoHint: paisIsoHint,
         localMarcadoHint: localMarcadoHint,
         indicacaoFilialHint: indicacaoFilialHint,
+        ehRede: (_campo(item, 'tipo') ?? '').toString().trim().toLowerCase() == 'rede',
       );
     }).toList(growable: false);
   }

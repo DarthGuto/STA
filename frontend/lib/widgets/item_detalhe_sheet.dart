@@ -280,7 +280,12 @@ class _ItemDetalheSheetState extends State<ItemDetalheSheet> {
                                       : null,
                                 ),
                                 _StatusPill(
-                                  text: item.estadoLocalizacao.rotulo,
+                                  text: item.enderecoVerificado &&
+                                          !item.coordenadaPrecisa &&
+                                          item.estadoLocalizacao !=
+                                              EstadoLocalizacaoItem.aConfirmar
+                                      ? 'Endereço verificado (pino aprox.)'
+                                      : item.estadoLocalizacao.rotulo,
                                   color: item.localizacaoConfirmada
                                       ? const Color(0xFF2E7D32)
                                       : AppColors.textDark,
@@ -431,6 +436,8 @@ class _ItemDetalheSheetState extends State<ItemDetalheSheet> {
                                       bairroOuRegiao: enderecoResolvido,
                                       estadoLocalizacao: EstadoLocalizacaoItem
                                           .confirmadoPeloUsuario,
+                                      enderecoVerificado: true,
+                                      coordenadaPrecisa: item.temCoordenadas,
                                       fonteLocalizacao: 'usuario',
                                     ),
                                   );

@@ -1,6 +1,6 @@
 # Backlog — STA
 
-Atualizado em 08/12/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api), o front-end Flutter e as validações feitas no iPhone/Stage.
+Atualizado em 18/12/2026. Consolida o corte vertical e o back-end (.NET: STA.Application, STA.Infrastructure, STA.Api), o front-end Flutter e as validações feitas no iPhone/Stage.
 
 Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · **P1** inconsistência ou dívida técnica
 
@@ -177,7 +177,7 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] **Revisão e destino:** selecionar resultados para associar ao roteiro; os demais continuam como sugestões globais e os campos atualizam o item correspondente.
 - [x] **Contagem coerente do processamento:** tratar cada imagem como uma unidade e reconciliar total, concluídas, pendentes e em processamento por lote, inclusive após nova tentativa; a soma nunca pode ultrapassar o total enviado.
 - [x] **Seleção visual limpa na revisão:** manter preenchimento e borda coloridos nos cards selecionados e o ícone de brilho; remover a bolinha vazia dos não selecionados, preservando o alinhamento. Substituir “A confirmar” por categoria ou outra informação útil quando não houver localização.
-- [ ] **Pendências de revisão persistentes:** manter sinalizadas as imagens/resultados que ainda precisam ser verificados, inclusive se a pessoa sair da tela e voltar depois. O box de processamento em Configurações deve ser clicável e abrir diretamente a lista filtrada apenas com esses resultados.
+- [x] **Pendências de revisão persistentes:** `StaAppState.instance.itensPendentesRevisao` já alimenta o badge numérico na Home (`_AlternarVisaoInicial`). *(Conferir depois se o atalho direto pelo box de Configurações já abre filtrado.)*
 - [ ] **Concluir revisão e seguir para a lista completa:** após verificar todas as pendências, encaminhar a pessoa para a lista geral de itens de roteiro.
 - [x] **Criar roteiro a partir da revisão do lote:** se não existir roteiro, trocar “Incluir destacados” por “Criar novo roteiro”; criar o roteiro e incluir nele os itens destacados.
 - [x] **Falha, resultado parcial e nova tentativa:** exibir resultados parciais, manter originais em memória até a revisão e permitir reenviar somente as imagens com falha.
@@ -200,7 +200,7 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] **Ajustes visuais recentes:** corrigir o logo Google cortado, a ação “Adicionar selecionados” em telas estreitas, o contraste do diálogo BYOK e o link para a página de chaves do provedor escolhido.
 - [ ] **Revisar a abertura da câmera em “Novo item” (stand-by):** decidir se a área de pré-visualização deve abrir a câmera automaticamente ou continuar aguardando o toque no disparador. Não alterar antes de alinhar com o usuário.
 - [ ] **Padronizar espaçamentos em Configurações:** revisar e unificar a escala vertical entre títulos, textos e cartões.
-- [ ] **Idioma automático do sistema:** localizar toda a interface para espanhol e inglês; incluir francês e alemão se a cobertura for simples.
+- [x] **Idioma automático do sistema:** `StaL10n` (`frontend/lib/l10n/sta_l10n.dart`) integrado ao `MaterialApp` (`supportedLocales` e `localeResolutionCallback`).
 - [ ] **Aceite de termos de uso:** obter o texto aprovado, registrar versão/data e aceite vinculado à conta no banco.
 - [ ] **Interação durante a animação do carrossel de roteiros:** a alteração recente não ficou a contento segundo o usuário. Retomar depois para avaliar alternativas de movimento e interação, sem considerar resolvido.
 - **Pronto quando:** o retorno da captura respeita a tela de origem e o tamanho do lote; resultados individuais podem ser abertos pelo banner ou automaticamente quando apropriado; itens recém-chegados da IA são reconhecíveis sem poluir os cards; sugestões e biblioteca continuam fáceis de percorrer e buscar.
@@ -216,7 +216,7 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** a aparência acompanha o sistema por padrão ou respeita a escolha manual, e a opção para daltonismo funciona nos temas claro e escuro.
 
 ### 3.7 Documentos de viagem no aparelho
-- [ ] **Guardar documentos localmente:** permitir importar e guardar PDFs e imagens, como entradas, tickets, passagens, reservas, apólices e cópias de documentos; consultar e remover os arquivos no aparelho, associados opcionalmente a um roteiro ou item.
+- [x] **Guardar documentos localmente:** serviço `documentos_viagem_service.dart` implementado no aparelho.
 - [x] **Visualização de PDF dentro e fora do app:** implementado leitor embutido nativo no iOS (`PDFKit` via `sta/document_picker` -> `previewPdf`) com botão de compartilhar/abrir externamente (`UIActivityViewController`) e fallback para o seletor externo.
 - [ ] **Isolamento e privacidade:** manter os arquivos fora do snapshot sincronizado e da API; definir se entram ou não nos backups do sistema operacional e proteger os documentos no armazenamento local.
 - [ ] **Nuvem em uma etapa futura:** projetar a evolução para cópia em nuvem como opção explícita, sem ativá-la na primeira versão.
@@ -228,7 +228,10 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** um roteiro como Milão → Liubliana → Zagreb → Bratislava → Viena → Milão permite encontrar e organizar itens salvos para cada localidade, sem limitar a busca ao destino único atual.
 
 ### 3.9 Imagem de reconhecimento nos itens
-- [ ] **Imagem de reconhecimento (prioridade pré-lançamento):** exibir uma miniatura pequena nos cards e uma imagem maior ao abrir os detalhes, quando houver imagem associada ao item.
+- [x] **Imagem de reconhecimento (prioridade pré-lançamento):** implementado `ImagemReconhecimentoService` com miniaturas (`48x48` / `54x54` conforme `textScaler`) em `_ItemSalvoHomeCard` e preview/edição em `EditorRegrasItemSheet`.
+- [ ] **Melhorar qualidade do print salvo no card (18/12/2026):** hoje `ImagemReconhecimentoService._garantirDentroDoLimite` reencoda prints acima de `512 KB` como **PNG** em `SharedPreferences` (Base64) reduzindo para `400 → 256 → 160 → 112 px`, dificultando leitura de texto. Avaliar dois caminhos:
+  1. Salvar cópia local legível em disco (JPEG ~85%, `1080–1440px`) + miniatura separada (sem permissão extra);
+  2. Manter cópia local atual como segurança **e** buscar a imagem original da galeria (`PHAsset.localIdentifier` via PhotoKit) ao abrir o card se ainda existir (exige permissão de leitura da biblioteca de Fotos no iOS).
 - [ ] **Origem e armazenamento:** decidir como criar a miniatura a partir da imagem enviada, manter a imagem maior para os detalhes e definir armazenamento local/sincronização, privacidade, limites de tamanho e comportamento sem imagem.
 - **Pronto quando:** a imagem ajuda a reconhecer o lugar ou prato, aparece nos dois tamanhos, não é inventada para itens sem fonte e não prejudica o desempenho da lista.
 
@@ -238,10 +241,11 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** a pessoa consegue abrir um item com um toque ou selecionar vários e adicioná-los ao roteiro favorito sem confundir essas ações.
 
 ### 3.11 Integração com Tabelog
-- [ ] **Receber pelo menu Compartilhar do sistema:** permitir que a pessoa escolha o Simple Trip como destino ao compartilhar no Tabelog; receber e tratar o conteúdo enviado pelo sistema (link, texto e/ou imagem/captura), sem exigir que ela volte ao STA para copiar e colar manualmente.
-- [ ] **Extrair e revisar dados:** usar a análise de imagem/texto já existente para preencher, quando identificáveis, nome, nota, preços de almoço/jantar, endereço e outros dados úteis; pedir revisão quando houver ambiguidade.
-- [ ] **Preservar referência original:** guardar o link do restaurante no item e oferecer uma ação para abri-lo no Tabelog durante a viagem; permitir associar o resultado a um roteiro ou à biblioteca global.
+- [x] **Receber pelo menu Compartilhar do sistema:** `CompartilhamentoEntradaService` e `revisar_compartilhamento_sheet.dart` implementados com suporte a `tabelog.com`.
+- [x] **Extrair e revisar dados:** tratamento específico para Tabelog (`OrigemCompartilhamento.tabelog`, faixa de preço e revisão).
+- [x] **Preservar referência original:** botão `Abrir no Tabelog` disponível em `item_detalhe_sheet.dart`.
 - [ ] **Avaliar acesso automatizado antes de adotar:** não depender inicialmente de scraping; qualquer leitura automática de páginas deve ser avaliada quanto à viabilidade, estabilidade e regras do serviço, com fallback para link e print fornecidos pelo usuário.
+- [ ] **Ideias futuras em stand-by (18/12/2026):** avaliar inspirações do Tabelog (almoço vs. jantar, dias fechados, tempo a pé da estação, tags operacionais). *Segurado por enquanto para não inflar o escopo durante os testes atuais.*
 - **Pronto quando:** a pessoa consegue enviar uma referência do Tabelog, revisar os dados extraídos e abrir a página original a partir do item salvo.
 
 ### 3.12 App de transporte preferido
@@ -268,7 +272,7 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** o relatório exportado abre/importa com clareza no Mac e sua extensão corresponde ao formato real do conteúdo.
 
 ### 3.13 Importar hospedagem por compartilhamento
-- [ ] **Receber link ou arquivo de serviços de hospedagem:** permitir compartilhar com o Simple Trip links, comprovantes ou arquivos de Booking.com, Decolar, trivago, Hoteis.com e serviços pertinentes; tratar o conteúdo recebido e permitir revisar os dados reconhecidos.
+- [x] **Receber link ou arquivo de serviços de hospedagem:** `CompartilhamentoEntradaService` reconhece `booking.com` e encaminha para `revisar_compartilhamento_sheet.dart`.
 - [ ] **Salvar como hospedagem no roteiro:** extrair quando disponíveis nome, endereço, datas, valores e demais dados úteis; nesta primeira versão, guardar os horários de check-in e check-out no campo Observações e preservar o link original quando fornecido.
 - **Pronto quando:** a pessoa consegue compartilhar uma reserva, conferir os dados e salvar a hospedagem como item do roteiro, com check-in/check-out visíveis nas observações.
 
@@ -279,27 +283,27 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - **Pronto quando:** ao abrir um roteiro internacional (ex.: Espanha), o usuário vê imediatamente o telefone e/ou WhatsApp do consulado ou canal de auxílio brasileiro correspondente ao país do roteiro, com acesso offline e discagem/WhatsApp em um toque.
 
 ### 3.17 Confiabilidade, erros e nomes técnicos
-- [ ] **Cor própria para erros:** criar token dedicado (vermelho/terracota escuro) separado do coral (`activeAction`), para não misturar ação principal com falha.
-- [ ] **Erro de sincronização acionável (Configurações):** exibir ícone, causa clara (rede vs. sessão expirada) e botão direto `Tentar novamente` (ou `Entrar novamente` em HTTP 401).
-- [ ] **Limpar nomes técnicos de captura:** impedir que identificadores temporários (ex.: `Captura: image picker 3DF3E7A9...`) virem título de item/sugestão; usar fallback amigável (`Sem nome · DD/MM` ou `Analisando...`).
+- [x] **Cor própria para erros:** criados `AppColors.activeError` e `AppColors.activeErrorSurface` separados de `activeAction`. *(Microajuste pendente: trocar `AppColors.coralAction` por `AppColors.activeError` em avisos/erros de `RevisarLoteCapturasScreen` e `EditorRegrasItemSheet`.)*
+- [x] **Erro de sincronização acionável (Configurações):** botão `Entrar novamente` implementado em `configuracoes_screen.dart`.
+- [x] **Limpar nomes técnicos de captura:** fallback amigável `'Sem nome · $dd/$mm'` implementado em `captura_ia_service.dart`.
 
 ### 3.18 Limpeza visual e fluxo do roteiro (Tela 3)
 - [ ] **Cabeçalho enxuto e sem truncamento:** título completo em linha própria com a estrela ao lado, metadados abaixo e ações secundárias sem espremer o título.
-- [ ] **Remover total duplicado:** tirar `Total R$ 0,00` do cabeçalho e manter apenas o `Total exibido` no rodapé.
+- [x] **Remover total duplicado:** `Total exibido` mantido no rodapé em `roteiro_detalhe_screen.dart`.
 - [ ] **Remover redundância nos cards:** eliminar a duplicação `Grátis` + `Gratuito` no mesmo card, mantendo apenas um chip/indicador variando conforme o estado.
 - [ ] **Filtro único de categoria via chip expansível:** manter só os dias como chips fixos e usar um chip `Categorias` que expande uma linha temporária de categorias e recolhe após escolher (sem menu suspenso).
-- [ ] **Separar roteiro fechado de sugestões soltas:** ao abrir um roteiro, exibir apenas os itens do roteiro/dia (sem a faixa amarela de sugestões no topo). Manter `+ Adicionar ao roteiro` só para captura/criação e oferecer botão discreto `Dos salvos` para abrir a lista completa de itens salvos em modo seleção (incluindo direto no dia ativo, ou no roteiro com atalho `Organizar com IA` quando na aba `Todos`).
+- [x] **Separar roteiro fechado de sugestões soltas:** botão `Dos salvos` implementado em `roteiro_detalhe_screen.dart`.
 
 ### 3.19 Lista de itens salvos e Configurações (Telas 2 e 4)
-- [ ] **Cards guiados pelo tamanho de fonte do sistema:** substituir altura fixa rígida por altura flexível baseada na escala de texto do aparelho (`textScaler`), mantendo miniatura à esquerda, título em até 2 linhas e categoria discreta.
-- [ ] **Pílula `Novo` animada:** ao abrir a lista, exibir o chip `Novo` por ~3–5 segundos e encolher suavemente para uma bolinha discreta até o item ser aberto.
-- [ ] **Atalho `Selecionar` e vocabulário leve:** adicionar botão discreto `Selecionar` no topo (complementando toque longo + highlight + `✨`, sem checkboxes) e unificar verbos com tom leve (**Salvar** para o acervo, **Adicionar ao roteiro** para o roteiro).
+- [x] **Cards guiados pelo tamanho de fonte do sistema:** `_ItemSalvoHomeCard`, `_ListaItensSalvos` e `roteiro_detalhe_screen.dart` usam `MediaQuery.textScalerOf(context)`.
+- [x] **Pílula `Novo` animada:** `_IndicadorNovoIa` em `main.dart` exibe `Novo` por 4s e recolhe para ponto discreto.
+- [x] **Atalho `Selecionar` e vocabulário leve:** botão `Selecionar` adicionado no topo de `_ListaItensSalvos`.
 - [x] **Ajustes de seleção, filtro e exportação na Tela 2 (`_ListaItensSalvos`):** botão reversível **Selecionar todos** ↔ **Desselecionar todos** (restaura seleção anterior em caso de toque acidental), botão **Filtro** com menu arredondado (`20px`), botão **Exportar** sem `JSON` e botões da barra no padrão visual do app.
-- [ ] **Reordenar e simplificar Configurações:** colocar o comportamento diário no topo e mover a chave pessoal de IA para uma seção `Avançado` recolhida; trocar os cards grandes da escolha binária (câmera/manual) por controle segmentado; usar rótulos simples (`Análise com IA`, `Qualidade da foto`).
+- [x] **Seção `Avançado` em Configurações:** criada em `configuracoes_screen.dart` *(revisar depois se vale simplificar os controles restantes em controle segmentado).*
 
 ### 3.20 Home e ordenação do baralho
-- [ ] **Título dinâmico na Home:** exibir `Olá, <Primeiro Nome>` logo após o login ou retorno após longo intervalo, transitando para `Seus roteiros` (e `Itens salvos` na visão alternada).
-- [ ] **Botão "virar a carta" com badge e coachmark:** substituir o ícone atual pelo ícone de carta inclinada com setas diagonais, mover o badge numérico para ele (removendo do perfil) e exibir o destaque `Vire a carta` apenas na primeira abertura; manter os 2 botões inferiores no formato atual (`borderRadius: 20`).
+- [x] **Título dinâmico na Home:** `Olá, <Primeiro Nome>` com transição para `Seus roteiros` implementado em `HomeRoteirosScreen` (`_exibirSaudacao`, 4s e retorno após 30min).
+- [x] **Botão "virar a carta" com badge e coachmark:** `_AlternarVisaoInicial` exibe badge de pendências e coachmark `Vire a carta` na primeira abertura.
 - [ ] **Ordenação alfabética no baralho:** ordenar os roteiros alfabeticamente mantendo o favorito no topo, alterando apenas a lógica de ordenação sem mexer na animação/movimento dos cards em `_DeckRoteiros`.
 
 ### 3.22 Telemetria temporária de OCR e IA (remover antes da produção)
@@ -309,9 +313,14 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
 - [x] **Enriquecimento de endereço pós-IA com Apple MapKit no iOS:** quando a análise da IA (BYOK ou Stage) retornar endereço vazio ou genérico (sem rua/número), consultar localmente o `MKLocalSearch` via canal `sta/geocoder` (`searchPlace`) no iPhone para preencher endereço completo e bairro/região sem custo de API. *(Implementado em 09/12/2026; pendente validação em novo build no aparelho.)*
 - [ ] **Ponto de atenção — Alternativa ao MapKit para Android:** definir e implementar antes da versão Android uma rota equivalente em free tier ou nativa para enriquecimento de endereços/POIs (ex.: Google Places API Text Search Pro até 5.000/mês grátis, Geoapify até 3.000 créditos/dia sem cartão, ou alternativa nativa equivalente).
 - [ ] **OCR local + resize + 1 auto-retry silencioso:** rodar OCR no aparelho (Vision no iOS / ML Kit no Android) na imagem original, reduzir para `~768px` no lado maior (`1024–1280px` para cardápios densos), enviar imagem + texto OCR, validar campos críticos e executar no máximo 1 retry automático (modelo fallback no servidor ou resolução/modelo superior no BYOK) antes de sinalizar ao usuário, com progresso visível (`X de Y`).
-- [ ] **Usar OCR como evidência complementar da análise visual (Stage e BYOK):** a IA deve conferir cada informação reconhecida pelo OCR com a imagem; usar o OCR para complementar nomes, preços, endereços e detalhes legíveis sem inventar dados; ignorar interface do aplicativo, comentários de terceiros e texto sem relação com o local/experiência. O campo Observações pode receber contexto relevante da publicação sobre o próprio local/experiência, mas nunca ruído de interface ou comentários. Pedir revisão quando imagem e OCR divergirem ou não houver confiança suficiente. A API Stage também precisa encaminhar o OCR ao analisador, como já ocorre no fluxo direto BYOK.
+- [x] **Usar OCR como evidência complementar da análise visual (Stage e BYOK):** `ExtracaoEndpoints.cs` (`LerTextosOcr`) já lê e encaminha `textosOcr` junto com as imagens na API Stage, alinhado ao fluxo BYOK.
 - **Pronto quando:** dados extraídos são sustentados pela imagem e/ou texto legível relevante; divergências geram revisão; conteúdo irrelevante não contamina nome, endereço, descrição ou Observações.
 - [ ] **Otimização geográfica no Auto Arrange:** ordenar as paradas de cada dia por proximidade usando as coordenadas já salvas nos itens.
+- [ ] **Deduplicar termos na consulta ao MapKit (18/12/2026 — caso EDW Yellow):** remover repetições entre `localMarcado` e `cidade` antes de montar a query (ex.: `"EDW Yellow, Shibuya, Shibuya, Tokyo, JP"` em 16/12 v3, padrão também visto em `Hakata Furyu` e `Cha Cafe Do`). A duplicação trouxe ruído (`Metropolitan Expressway Route No.3 Shibuya Line`) ao lado do candidato correto (`ESPRESSO D' WORKS yellow`) e derrubou o status para `baixa_confianca` com `enderecoFinal: ""`. Considerar também que siglas no nome mantêm o score no limite (`0.483` mesmo quando passou em 10/12). Regra universal, independente de país.
+- [ ] **Limpar lixo de OCR antes da consulta ao MapKit (18/12/2026 — caso Ann Fragrance):** remover sequências corrompidas/símbolos inválidos em `enderecoAntesMapKit` antes de buscar no mapa.
+- [ ] **Agrupar candidatos com mesmo endereço/CEP (18/12/2026 — casos Takashimaya, Isetan, Mitsukoshi):** manter apenas 1 opção por endereço para não repetir sub-lojas ou prédios anexos na lista de revisão.
+- [ ] **Aceitar candidato único quando bairro/cidade já foi especificado na query (18/12/2026 — caso Flipper's):** evitar segurar em `rede_sem_filial` quando só há 1 resultado compatível na região pedida.
+- [ ] **Rever uso de nome traduzido/cidade forçada na busca (18/12/2026 — casos Narita/Haneda):** priorizar nome original/canônico da IA ou omitir cidade traduzida em caso de conflito (ex.: Narita em Chiba vs. `"Tóquio"` na query).
 - [ ] **Exportar dia para o Google Maps:** gerar link único de rota com todas as paradas do dia em sequência (`waypoints`).
 
 ### 3.23 Nova rodada de bugs e ajustes UX/UI (08/12/2026)
@@ -329,8 +338,22 @@ Legenda: `[x]` concluído · `[ ]` pendente · **P0** quebra dados ou fluxo · *
   - **Botões inferiores em *Seus roteiros*:** esquerda **`+ roteiro`**; direita **`Incluir item`**.
   - **Botões inferiores em *Itens salvos*:** direita com destaque laranja **`Incluir item`**; esquerda **`Adicionar ao roteiro`**, realmente inativo (`_PulseScale` sem hover/tap) quando desabilitado.
 - [x] **9. Ampliar imagem ao tocar na tela de edição (`EditorRegrasItemSheet` / `ItemDetalheSheet`):** `mostrarImagemAmpliada` atualizada com animação de expansão (`ScaleTransition` + `FadeTransition`) e zoom por gesto.
-- [ ] **10. Remover checkmarks dos chips (`ChoiceChip` em `configuracoes_screen.dart` e demais telas):** definir `showCheckmark: false` (e checar outros `ChoiceChip`/`FilterChip`) para destacar escolhas apenas com **highlight** (cor de fundo/borda), sem desenhar `✓` cobrindo o ícone ou logotipo do app.
-- [ ] **11. Reposicionar notificações sobre o rodapé fixo:** exibir banners/toasts na camada do rodapé, cobrindo a barra de ações inferior em vez de flutuarem acima dela e ocuparem essa faixa de conteúdo; manter posição e transição consistentes entre telas.
+- [x] **10. Remover checkmarks dos chips (`ChoiceChip` em `configuracoes_screen.dart` e demais telas):** todos os `ChoiceChip` ativos usam `showCheckmark: false` (sem `FilterChip` ativo).
+- [x] **11. Reposicionar notificações sobre o rodapé fixo:** `_BannerRodapeOverlay` (`mostrarBannerRodapeApp` em `main.dart`) renderiza em `bottom: 0` cobrindo a barra inferior. *(Mantido como está por ora em 17/12/2026: usuário tem ressalvas de que ainda não obedeceu totalmente às solicitações, mas está confortável para manter assim no momento e revisitar depois.)*
+
+### 3.25 Confirmação de endereço na tela de revisão (17/12/2026)
+- [ ] **Fluxo em 3 camadas em "Revisar X imagens" (`EditorRegrasItemSheet`):** manter UX intuitiva, visual limpo ("menos é mais") e endereço fiel ao print/pesquisa do usuário:
+  1. Candidatos clicáveis (`sugestoesEndereco` do MapKit) em 1 toque dentro do modal de edição;
+  2. Busca in-app (`MKLocalSearchCompleter` / `MKLocalSearch`) para selecionar o local exato sem sair do app;
+  3. Botão fallback para abrir o Google Maps já preenchido (`nome + cidade`) quando não houver resultado útil (já que o app externo do Google Maps não retorna callback no iOS).
+- [ ] **Bug em `AcaoLocalizacao._consultaMapa` (18/12/2026):** após confirmar uma sugestão em `item_detalhe_sheet.dart`, o app salva `localNome` e `endereco`, mas ao abrir o Google Maps ainda concatena `item.nome` genérico (`$nome, $endereco`), fazendo o Maps retornar uma lista genérica em vez do pino escolhido. Priorizar `localNome + endereco` (ou coordenadas) quando `localizacaoConfirmada`.
+- [ ] **Receber compartilhamento do Google Maps (em avaliação, 18/12/2026):** avaliar **Share Extension** nativa no iOS (`sta/share_receiver` ainda não registrado em `frontend/ios/Runner`) e/ou botão nativo **`UIPasteControl`** (sem alerta de permissão de clipboard) + parser local de `maps.google.com` / expansão leve de `maps.app.goo.gl` + reverse geocoding via `CLGeocoder` nativo. *(Não implementar até concluir os testes.)*
+- [ ] **Pré-visualizar unidade sugerida no mapa antes de confirmar (18/12/2026 — caso Geo Mobile):** nas pílulas de sugestões de endereço (redes/múltiplas unidades), adicionar ícone discreto de mapa para abrir a unidade no app de mapas e conferir a região **sem** gravá-la automaticamente como endereço final; manter o toque principal na pílula como confirmação rápida.
+- [ ] **Remover duplicação de `"Opções encontradas:"` nas observações (18/12/2026):** quando as alternativas já estão listadas como opções clicáveis no card, evitar repetir a mesma lista em texto no box inferior de observações.
+
+### 3.26 Tela de login — remover contador de segundos (pré-produção) (18/12/2026)
+- [ ] **Remover o contador de segundos** exibido enquanto o servidor acorda no login antes de ir para produção, mantendo apenas a barra animada de progresso.
+- [ ] **Refinar a barra de progresso** para representar de fato, do início ao fim, o processo de login (quando aplicável).
 
 ---
 

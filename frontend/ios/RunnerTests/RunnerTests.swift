@@ -212,4 +212,286 @@ struct RunnerTests {
       )
     )
   }
+
+  @Test func sensojiComDoisCandidatosNoMesmoCepEProximosConfirma() {
+    let temploA = MapKitCandidateInput(
+      index: 0,
+      name: "Senso-ji",
+      address: "111-0032, 東京都 台東区, 浅草2丁目3-1",
+      thoroughfare: "浅草2丁目",
+      subThoroughfare: "3-1",
+      postalCode: "111-0032",
+      isoCountryCode: "JP",
+      country: "日本",
+      latitude: 35.71476,
+      longitude: 139.79665,
+      pointOfInterestCategory: "MKPOICategoryLandmark"
+    )
+    let temploB = MapKitCandidateInput(
+      index: 1,
+      name: "Senso-ji Temple",
+      address: "111-0032, 東京都 台東区, 浅草2丁目3-1",
+      thoroughfare: "浅草2丁目",
+      subThoroughfare: "3-1",
+      postalCode: "111-0032",
+      isoCountryCode: "JP",
+      country: "日本",
+      latitude: 35.71420,
+      longitude: 139.79640,
+      pointOfInterestCategory: "MKPOICategoryLandmark"
+    )
+
+    let eval = MapKitPlaceScorer.evaluate(
+      candidates: [temploA, temploB],
+      expectedName: "Senso-ji",
+      anchor: MapKitAnchorInput(
+        latitude: 35.7147,
+        longitude: 139.7966,
+        expectedCountryIso: "JP",
+        expectedCategory: "atracao",
+        hasBranchHint: false
+      )
+    )
+    #expect(eval.confident)
+    #expect(!eval.isMultiBranch)
+  }
+
+  @Test func redeSemPistaDeFilialNaoAutoConfirmaMesmoComMargem() {
+    let filialPerto = MapKitCandidateInput(
+      index: 0,
+      name: "Daimaru",
+      address: "100-6701, 東京都 千代田区, 丸の内1丁目9-1",
+      thoroughfare: "丸の内1丁目",
+      subThoroughfare: "9-1",
+      postalCode: "100-6701",
+      isoCountryCode: "JP",
+      country: "日本",
+      latitude: 35.6812,
+      longitude: 139.7681,
+      pointOfInterestCategory: "MKPOICategoryStore"
+    )
+    let filialLonge = MapKitCandidateInput(
+      index: 1,
+      name: "Daimaru",
+      address: "542-8501, 大阪府 大阪市中央区, 心斎橋筋1丁目7-1",
+      thoroughfare: "心斎橋筋1丁目",
+      subThoroughfare: "7-1",
+      postalCode: "542-8501",
+      isoCountryCode: "JP",
+      country: "日本",
+      latitude: 34.6736,
+      longitude: 135.5008,
+      pointOfInterestCategory: "MKPOICategoryStore"
+    )
+
+    let evalSemPista = MapKitPlaceScorer.evaluate(
+      candidates: [filialPerto, filialLonge],
+      expectedName: "Daimaru",
+      anchor: MapKitAnchorInput(
+        latitude: 35.6812,
+        longitude: 139.7681,
+        expectedCountryIso: "JP",
+        expectedCategory: "compras",
+        hasBranchHint: false
+      )
+    )
+    #expect(!evalSemPista.confident)
+    #expect(evalSemPista.isMultiBranch)
+    #expect(evalSemPista.discardReason == "baixa_confianca")
+  }
+
+  @Test func kappabashiNaoConfirmaHotelQuandoCategoriaNaoEhHospedagem() {
+    let hotel = MapKitCandidateInput(
+      index: 0,
+      name: "KOKO HOTEL Residence Asakusa Kappabashi",
+      address: "111-0035, 東京都 台東区, 西浅草3丁目24-6",
+      thoroughfare: "西浅草3丁目",
+      subThoroughfare: "24-6",
+      postalCode: "111-0035",
+      isoCountryCode: "JP",
+      country: "日本",
+      latitude: 35.7152,
+      longitude: 139.7891,
+      pointOfInterestCategory: "MKPOICategoryHotel"
+    )
+
+    let eval = MapKitPlaceScorer.evaluate(
+      candidates: [hotel],
+      expectedName: "Kappabashi",
+      anchor: MapKitAnchorInput(
+        latitude: 35.7147,
+        longitude: 139.7966,
+        expectedCountryIso: "JP",
+        expectedCategory: "compras",
+        hasBranchHint: false
+      )
+    )
+    #expect(!eval.confident)
+    #expect(eval.discardReason == "categoria_incompativel")
+  }
+
+  @Test func kappabashiNaoConfirmaRestauranteOuEscolaQuandoCategoriaEhAtracaoOuCompras() {
+    let restaurante = MapKitCandidateInput(
+      index: 0,
+      name: "Bamiyan Asakusa Kappabashi-Shop",
+      address: "111-0035, 東京都 台東区, 西浅草2丁目14-1",
+      thoroughfare: "西浅草2丁目",
+      subThoroughfare: "14-1",
+      postalCode: "111-0035",
+      isoCountryCode: "JP",
+      country: "日本",
+      latitude: 35.7145,
+      longitude: 139.7889,
+      pointOfInterestCategory: "MKPOICategoryRestaurant"
+    )
+    let escola = MapKitCandidateInput(
+      index: 1,
+      name: "Kappabashi Learning Center",
+      address: "111-0035, 東京都 台東区, 西浅草3丁目25",
+      thoroughfare: "西浅草3丁目",
+      subThoroughfare: "25",
+      postalCode: "111-0035",
+      isoCountryCode: "JP",
+      country: "日本",
+      latitude: 35.7158,
+      longitude: 139.7892,
+      pointOfInterestCategory: "MKPOICategorySchool"
+    )
+
+    let evalRestaurante = MapKitPlaceScorer.evaluate(
+      candidates: [restaurante],
+      expectedName: "Kappabashi",
+      anchor: MapKitAnchorInput(
+        latitude: 35.7147,
+        longitude: 139.7966,
+        expectedCountryIso: "JP",
+        expectedCategory: "atracao",
+        hasBranchHint: false
+      )
+    )
+    #expect(!evalRestaurante.confident)
+    #expect(evalRestaurante.discardReason == "categoria_incompativel")
+
+    let evalEscola = MapKitPlaceScorer.evaluate(
+      candidates: [escola],
+      expectedName: "Kappabashi",
+      anchor: MapKitAnchorInput(
+        latitude: 35.7147,
+        longitude: 139.7966,
+        expectedCountryIso: "JP",
+        expectedCategory: "compras",
+        hasBranchHint: false
+      )
+    )
+    #expect(!evalEscola.confident)
+    #expect(evalEscola.discardReason == "categoria_incompativel")
+  }
+
+  @Test func cafe82OsakaNaoConfirmaCafeGenericoEmOsaka() {
+    let cafeGenerico = MapKitCandidateInput(
+      index: 0,
+      name: "OSAKA JIGRI DOHORI SAJH RAJA&CAFE",
+      address: "542-0083, Osaka, Chuo-ku, Higashishinsaibashi",
+      thoroughfare: "Higashishinsaibashi",
+      subThoroughfare: "1-2-3",
+      postalCode: "542-0083",
+      isoCountryCode: "JP",
+      country: "Japan",
+      latitude: 34.6725,
+      longitude: 135.5023,
+      pointOfInterestCategory: "MKPOICategoryCafe"
+    )
+
+    let eval = MapKitPlaceScorer.evaluate(
+      candidates: [cafeGenerico],
+      expectedName: "Cafe+82 Osaka",
+      anchor: MapKitAnchorInput(
+        latitude: 34.6725,
+        longitude: 135.5023,
+        expectedCountryIso: "JP",
+        expectedCategory: "gastronomia",
+        hasBranchHint: false
+      )
+    )
+    #expect(!eval.confident)
+    #expect(eval.discardReason == "nome_divergente")
+    #expect(eval.best?.nameMatched == false)
+  }
+
+  @Test func temploUnicoComAnexoConfirmaEntidadePrincipal() {
+    let gaien = MapKitCandidateInput(
+      index: 0,
+      name: "Meiji Jingu Gaien",
+      address: "160-0013, 東京都 新宿区, 霞ヶ丘町1-1, 日本",
+      thoroughfare: "霞ヶ丘町",
+      subThoroughfare: "1-1",
+      postalCode: "160-0013",
+      isoCountryCode: "JP",
+      country: "日本",
+      latitude: 35.6762,
+      longitude: 139.7175,
+      pointOfInterestCategory: "MKPOICategoryPark"
+    )
+    let jingu = MapKitCandidateInput(
+      index: 1,
+      name: "Meiji Jingu",
+      address: "151-8557, 東京都 渋谷区, 代々木神園町1-1, 日本",
+      thoroughfare: "代々木神園町",
+      subThoroughfare: "1-1",
+      postalCode: "151-8557",
+      isoCountryCode: "JP",
+      country: "日本",
+      latitude: 35.6764,
+      longitude: 139.6993,
+      pointOfInterestCategory: "MKPOICategoryLandmark"
+    )
+
+    let eval = MapKitPlaceScorer.evaluate(
+      candidates: [gaien, jingu],
+      expectedName: "Meiji Shrine",
+      anchor: MapKitAnchorInput(
+        latitude: 35.6762,
+        longitude: 139.7150,
+        expectedCountryIso: "JP",
+        expectedCategory: "atracao",
+        hasBranchHint: false,
+        isChain: false
+      )
+    )
+    #expect(eval.confident)
+    #expect(!eval.isMultiBranch)
+    #expect(eval.best?.name == "Meiji Jingu")
+  }
+
+  @Test func atracaoGenericaNaoConfirmaTemploErradoSoPorTipoDeLugar() {
+    let outroSantuario = MapKitCandidateInput(
+      index: 0,
+      name: "Tokyo Shrine",
+      address: "100-0001, 東京都 千代田区, 千代田1-1, 日本",
+      thoroughfare: "千代田",
+      subThoroughfare: "1-1",
+      postalCode: "100-0001",
+      isoCountryCode: "JP",
+      country: "日本",
+      latitude: 35.6850,
+      longitude: 139.7528,
+      pointOfInterestCategory: "MKPOICategoryLandmark"
+    )
+
+    let eval = MapKitPlaceScorer.evaluate(
+      candidates: [outroSantuario],
+      expectedName: "Meiji Shrine",
+      anchor: MapKitAnchorInput(
+        latitude: 35.6850,
+        longitude: 139.7528,
+        expectedCountryIso: "JP",
+        expectedCategory: "atracao",
+        hasBranchHint: false,
+        isChain: false
+      )
+    )
+    #expect(!eval.confident)
+    #expect(eval.discardReason == "nome_divergente")
+    #expect(eval.best?.nameMatched == false)
+  }
 }

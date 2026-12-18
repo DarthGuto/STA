@@ -1,0 +1,88 @@
+======================================================================
+STA - AVALIAÇÃO AUTOMATIZADA DE ENDEREÇOS (Gabarito v2.2)
+Gabarito : gabarito_enderecos_padrao.json (18 prints ativos, 26 itens)
+Log      : sta_ocr_ia_2026-12-16T11-57-31.865501.json (80 registros, modo=ultima)
+======================================================================
+
+Precisão do confirmado : 8/9 (88,9%)  [Falsos positivos: 1]
+Cobertura (únicos/filial): 8/18 (44,4%)
+
+Resumo por classificação / causa raiz:
+  - extracao_ou_consulta    : 9
+  - ok                      : 8
+  - regra_adequada          : 5
+  - regra_de_decisao        : 2
+  - cobertura_da_fonte      : 2
+
+Detalhamento por item:
+----------------------------------------------------------------------
+[FALHA]    print-03 (IMG_3600.PNG) | Maguroya Kurogin [local_unico] [0/4 rodadas]
+           Status: pulado_ia_falhou | Causa: extracao_ou_consulta | Motivo: Falha na IA (Bad state: Provedor de IA retornou HTTP 503: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.) antes de consultar o mapa.
+[FALHA]    print-03 (IMG_3600.PNG) | Kuromonmaru [local_unico] [0/4 rodadas]
+           Status: pulado_ia_falhou | Causa: extracao_ou_consulta | Motivo: Falha na IA (Bad state: Provedor de IA retornou HTTP 503: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.) antes de consultar o mapa.
+[FALHA]    print-03 (IMG_3600.PNG) | Matcha 587 [local_unico] [0/4 rodadas]
+           Status: pulado_ia_falhou | Causa: extracao_ou_consulta | Motivo: Falha na IA (Bad state: Provedor de IA retornou HTTP 503: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.) antes de consultar o mapa.
+[FALHA]    print-03 (IMG_3600.PNG) | Grenier Patisserie [multi_filial] [0/4 rodadas]
+           Status: pulado_ia_falhou | Causa: extracao_ou_consulta | Motivo: Falha na IA (Bad state: Provedor de IA retornou HTTP 503: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.) antes de consultar o mapa.
+[FALHA]    print-03 (IMG_3600.PNG) | Tokito [local_unico] [0/4 rodadas]
+           Status: pulado_ia_falhou | Causa: extracao_ou_consulta | Motivo: Falha na IA (Bad state: Provedor de IA retornou HTTP 503: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.) antes de consultar o mapa.
+[FALHA]    print-03 (IMG_3600.PNG) | Kitan Hibiki [local_unico] [0/4 rodadas]
+           Status: pulado_ia_falhou | Causa: extracao_ou_consulta | Motivo: Falha na IA (Bad state: Provedor de IA retornou HTTP 503: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.) antes de consultar o mapa.
+[FALHA]    print-04 (IMG_3599.PNG) | Garlic Bar Nyonnyogo [local_unico] [0/2 rodadas]
+           Status: sem_resultado_util | Causa: extracao_ou_consulta | Motivo: Consulta "Garlic Bar Nyonnyogo, Japan" não incluiu a cidade esperada (Tokyo).
+           Consulta MapKit: "Garlic Bar Nyonnyogo, Japan" -> ""
+[FALHA]    print-05 (IMG_3598.PNG) | Super Garlic Pasta (Garlic Bar Nyonnyogo) [local_unico] [0/4 rodadas]
+           Status: pulado_ia_falhou | Causa: extracao_ou_consulta | Motivo: Falha na IA (FormatException: O provedor não retornou um item utilizável.) antes de consultar o mapa.
+[OK-REDE]  print-06 (IMG_3596.PNG) | Fujisan Glass (Tajima Glass) [multi_filial] [1/4 rodadas]
+           Status: baixa_confianca | Causa: regra_adequada | Motivo: Mantido fora da confirmação automática conforme regra multi-filial.
+           Consulta MapKit: "Tajima Glass, Shinjuku, Tokyo, Japan" -> ""
+[ERRO-FP]  print-06 (IMG_3596.PNG) | Isetan [multi_filial]
+           Status: enriquecido | Causa: regra_de_decisao | Motivo: Falso positivo: 'Isetan' em print multi_filial sem pista foi marcado como confirmado.
+           Consulta MapKit: "Isetan, Shinjuku, Tóquio, JP" -> "160-0022, 東京都 新宿区, 新宿3-14-1, 日本"
+[OK]       print-07 (IMG_3595.PNG) | Meiji Shrine [local_unico] [1/2 rodadas]
+           Status: enriquecido | Causa: ok | Motivo: Confirmado em JP: 151-8557, 東京都 渋谷区, 代々木神園町1-1, 日本.
+           Consulta MapKit: "Meiji Shrine, Tóquio, JP" -> "151-8557, 東京都 渋谷区, 代々木神園町1-1, 日本"
+[OK-REDE]  print-08 (IMG_3592.PNG) | ABC-MART [multi_filial] [1/3 rodadas]
+           Status: sem_resultado_util | Causa: regra_adequada | Motivo: Mantido fora da confirmação automática conforme regra multi-filial.
+           Consulta MapKit: "ABC-MART" -> ""
+[OK]       print-09 (IMG_3591.PNG) | HARD OFF Camera Kan (Kichijoji) [filial_especifica] [1/2 rodadas]
+           Status: enriquecido | Causa: ok | Motivo: Confirmado em JP: 180-0002, 東京都 武蔵野市, 吉祥寺東町1丁目4-27 アソルティ吉祥寺エスト, 日本.
+           Consulta MapKit: "HARD OFF Kichijoji, Tóquio, JP" -> "180-0002, 東京都 武蔵野市, 吉祥寺東町1丁目4-27 アソルティ吉祥寺エスト, 日本"
+[FALHA]    print-10 (IMG_3590.PNG) | Kappabashi Kitchenware Town [regiao_ou_rua] [0/4 rodadas]
+           Status: pulado_ia_falhou | Causa: extracao_ou_consulta | Motivo: Falha na IA (Bad state: Provedor de IA retornou HTTP 503: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.) antes de consultar o mapa.
+[OK]       print-11 (IMG_3589.PNG) | Hakata Furyu [filial_especifica] [1/3 rodadas]
+           Status: enriquecido | Causa: ok | Motivo: Confirmado em JP: 150-0043, Tokyo Shibuya, 8-8, Dogenzaka 2-Chōme, Japan.
+           Consulta MapKit: "Hakata Furyu, Shibuya, Tokyo, JP" -> "150-0043, Tokyo Shibuya, 8-8, Dogenzaka 2-Chōme, Japan"
+[OK]       print-12 (IMG_3588.PNG) | Menchirashi [local_unico]
+           Status: enriquecido | Causa: ok | Motivo: Confirmado em JP: 150-0001, Tokyo Shibuya, 13-7, Jingumae 6-Chōme, Japan.
+           Consulta MapKit: "Menchirashi, Shibuya, Tokyo, JP" -> "150-0001, Tokyo Shibuya, 13-7, Jingumae 6-Chōme, Japan"
+[OK]       print-13 (IMG_3587.PNG) | Cha Cafe Do [local_unico] [1/4 rodadas]
+           Status: enriquecido | Causa: ok | Motivo: Confirmado em JP: 150-0002, 東京都 渋谷区, 渋谷4丁目4-25 アイビーホール1階, 日本.
+           Consulta MapKit: "Cha Cafe Do, Shibuya, Tokyo, JP" -> "150-0002, 東京都 渋谷区, 渋谷4丁目4-25 アイビーホール1階, 日本"
+[FALHA]    print-14 (IMG_3585.PNG) | EDW Yellow [filial_especifica] [0/2 rodadas]
+           Status: baixa_confianca | Causa: regra_de_decisao | Motivo: Candidato/texto disponível mas travado por regra (baixa_confianca).
+           Consulta MapKit: "EDW Yellow, Shibuya, Tokyo, JP" -> ""
+[OK]       print-15 (IMG_3584.PNG) | Flipper's [filial_especifica] [1/3 rodadas]
+           Status: enriquecido | Causa: ok | Motivo: Confirmado em JP: 150-0041, 東京都 渋谷区, 神南1丁目15-5 神南プラザビル1F, 日本.
+           Consulta MapKit: "Flipper's, Shibuya, Tokyo, JP" -> "150-0041, 東京都 渋谷区, 神南1丁目15-5 神南プラザビル1F, 日本"
+[OK]       print-16 (IMG_3583.PNG) | Loja da Kodak (KODAK Harajuku Store) [local_unico]
+           Status: enriquecido | Causa: ok | Motivo: Confirmado em JP: 140-0002, 東京都 品川区, 東品川4丁目10-13 KDX東品川ビル 1F, 日本.
+           Consulta MapKit: "Kodak, Tokyo, JP" -> "140-0002, 東京都 品川区, 東品川4丁目10-13 KDX東品川ビル 1F, 日本"
+[FALHA]    print-17 (IMG_3581.PNG) | Mod Tokyo [local_unico]
+           Status: sem_resultado_util | Causa: cobertura_da_fonte | Motivo: MapKit não retornou local específico (sem_numero_ou_cep) mesmo com consulta contextualizada.
+           Consulta MapKit: "Mod Tokyo, Akihabara, Tóquio, JP" -> ""
+[FALHA]    print-18 (IMG_3580.PNG) | Kabe Uranai [local_unico] [0/4 rodadas]
+           Status: sem_resultado_util | Causa: cobertura_da_fonte | Motivo: MapKit não retornou local específico (sem_numero_ou_cep) mesmo com consulta contextualizada.
+           Consulta MapKit: "Kabe Uranai, Shibuya, Tokyo, JP" -> ""
+[OK-REDE]  print-19 (IMG_3578.PNG) | Jyanpara [multi_filial]
+           Status: sem_resultado_util | Causa: regra_adequada | Motivo: Mantido fora da confirmação automática conforme regra multi-filial.
+           Consulta MapKit: "Jyanpara, Japan, Tokyo, JP" -> ""
+[OK-REDE]  print-19 (IMG_3578.PNG) | Sofmap [multi_filial]
+           Status: baixa_confianca | Causa: regra_adequada | Motivo: Mantido fora da confirmação automática conforme regra multi-filial.
+           Consulta MapKit: "Sofmap, Japan, Tokyo, JP" -> ""
+[OK-REDE]  print-19 (IMG_3578.PNG) | Geo Mobile [multi_filial]
+           Status: sem_resultado_util | Causa: regra_adequada | Motivo: Mantido fora da confirmação automática conforme regra multi-filial.
+           Consulta MapKit: "Geo mobile, Japan, Tokyo, JP" -> ""
+[OK]       print-20 (IMG_3577.PNG) | Odori Takoyaki (Odoridako Dotonbori) [local_unico] [1/2 rodadas]
+           Status: enriquecido | Causa: ok | Motivo: Confirmado em JP: 1-7-24 Dotonbori, Chuo-ku, Osaka, Japan.
+           Consulta MapKit: "Odori Takoyaki Dotonbori, 1-7-24 Dotonbori, Chuo-ku, Osaka, Japan" -> "1-7-24 Dotonbori, Chuo-ku, Osaka, Japan"

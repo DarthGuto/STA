@@ -255,6 +255,8 @@ class ItemRoteiro {
   final double latitude;
   final double longitude;
   final EstadoLocalizacaoItem estadoLocalizacao;
+  final bool enderecoVerificado;
+  final bool coordenadaPrecisa;
   final String fonteLocalizacao;
   final List<String> sugestoesEndereco;
   final int diaPrevisto;
@@ -314,7 +316,7 @@ class ItemRoteiro {
 
   bool get localizacaoConfirmada =>
       estadoLocalizacao != EstadoLocalizacaoItem.aConfirmar &&
-      temCoordenadas;
+      (temCoordenadas || enderecoVerificado);
 
   const ItemRoteiro({
     required this.id,
@@ -343,6 +345,8 @@ class ItemRoteiro {
     required this.tags,
     required this.comentario,
     this.estadoLocalizacao = EstadoLocalizacaoItem.aConfirmar,
+    this.enderecoVerificado = false,
+    this.coordenadaPrecisa = false,
     this.fonteLocalizacao = '',
     this.sugestoesEndereco = const [],
     this.certeza = false,
@@ -370,6 +374,8 @@ class ItemRoteiro {
     double? latitude,
     double? longitude,
     EstadoLocalizacaoItem? estadoLocalizacao,
+    bool? enderecoVerificado,
+    bool? coordenadaPrecisa,
     String? fonteLocalizacao,
     List<String>? sugestoesEndereco,
     bool? pagoAntecipadamente,
@@ -463,6 +469,8 @@ class ItemRoteiro {
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
       estadoLocalizacao: estadoLocalizacao ?? this.estadoLocalizacao,
+      enderecoVerificado: enderecoVerificado ?? this.enderecoVerificado,
+      coordenadaPrecisa: coordenadaPrecisa ?? this.coordenadaPrecisa,
       fonteLocalizacao: fonteLocalizacao ?? this.fonteLocalizacao,
       sugestoesEndereco: sugestoesEndereco ?? this.sugestoesEndereco,
       diaPrevisto: diaPrevisto ?? this.diaPrevisto,
@@ -507,6 +515,8 @@ class ItemRoteiro {
           latitude == other.latitude &&
           longitude == other.longitude &&
           estadoLocalizacao == other.estadoLocalizacao &&
+          enderecoVerificado == other.enderecoVerificado &&
+          coordenadaPrecisa == other.coordenadaPrecisa &&
           fonteLocalizacao == other.fonteLocalizacao &&
           listEquals(sugestoesEndereco, other.sugestoesEndereco) &&
           diaPrevisto == other.diaPrevisto &&
@@ -546,6 +556,8 @@ class ItemRoteiro {
     latitude,
     longitude,
     estadoLocalizacao,
+    enderecoVerificado,
+    coordenadaPrecisa,
     fonteLocalizacao,
     Object.hashAll(sugestoesEndereco),
     diaPrevisto,
@@ -1230,6 +1242,8 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
         latitude: resultado.latitude ?? 0,
         longitude: resultado.longitude ?? 0,
         estadoLocalizacao: resultado.estadoLocalizacao,
+        enderecoVerificado: resultado.enderecoVerificado,
+        coordenadaPrecisa: resultado.coordenadaPrecisa,
         fonteLocalizacao: resultado.fonteLocalizacao,
         sugestoesEndereco: resultado.sugestoesEndereco,
         diaPrevisto: 1,
@@ -1484,6 +1498,8 @@ class _RevisarLoteCapturasScreenState extends State<RevisarLoteCapturasScreen> {
             latitude: item.latitude,
             longitude: item.longitude,
             estadoLocalizacao: item.estadoLocalizacao,
+            enderecoVerificado: item.enderecoVerificado,
+            coordenadaPrecisa: item.coordenadaPrecisa,
             fonteLocalizacao: item.fonteLocalizacao,
             sugestoesEndereco: item.sugestoesEndereco,
             diaPrevisto: item.diaPrevisto,
@@ -2095,6 +2111,8 @@ class _EditorRegrasItemSheetState extends State<EditorRegrasItemSheet> {
         latitude: item.latitude,
         longitude: item.longitude,
         estadoLocalizacao: item.estadoLocalizacao,
+        enderecoVerificado: item.enderecoVerificado,
+        coordenadaPrecisa: item.coordenadaPrecisa,
         fonteLocalizacao: item.fonteLocalizacao,
         sugestoesEndereco: item.sugestoesEndereco,
         diaPrevisto: item.diaPrevisto,
